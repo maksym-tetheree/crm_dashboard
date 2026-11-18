@@ -1,0 +1,49 @@
+{
+  "locale": "en",
+  "service": "CRM",
+  "storage": false,
+  "whiteListedDomains": [
+    "https://live.zwidgets.com",
+    "https://crm.zoho.com",
+    "https://fonts.googleapis.com",
+    "https://fonts.gstatic.com",
+    "https://www.zohoapis.com",
+    "https://www.zohoapis.eu",
+    "https://www.zohoapis.in",
+    "https://www.zohoapis.com.au",
+    "https://www.zohoapis.jp",
+    "https://www.zohoapis.ca"
+  ],
+  "cspDomains": {
+    "connect-src": [
+      "https://live.zwidgets.com",
+      "https://crm.zoho.com",
+      "https://www.zohoapis.com",
+      "https://www.zohoapis.eu",
+      "https://www.zohoapis.in",
+      "https://www.zohoapis.com.au",
+      "https://www.zohoapis.jp",
+      "https://www.zohoapis.ca"
+    ],
+    "script-src": [
+      "https://live.zwidgets.com",
+      "'unsafe-inline'"
+    ],
+    "style-src": [
+      "'unsafe-inline'",
+      "https://fonts.googleapis.com"
+    ],
+    "font-src": [
+      "https://fonts.gstatic.com"
+    ]
+  },
+  "modules": {
+    "widgets": [
+      {
+        "location": "webtab",
+        "name": "CRM Dashboard",
+        "url": "/app/widget.html"
+      }
+    ]
+  }
+}

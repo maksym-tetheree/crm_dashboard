@@ -1,0 +1,460 @@
+import {
+  accountableNames,
+  buildSummary,
+  enrichDeal,
+  filterDeals,
+  getClaimStage,
+  isTestDeal,
+  monthlyGoalProgress,
+  type DashboardSummary,
+  type Deal,
+  type ListDealsParams,
+  type MonthlyGoalProgress,
+  type ZohoDeal,
+} from "@/lib/claims-logic";
+import { goalForMonth } from "@/lib/goals-store";
+import { clearResubmissionCountCache, countDealResubmissions, loadResubmissionCounts } from "@/lib/history-counts";
+import { coql, connectionAvailable, whenZohoReady } from "@/lib/zoho-connection";
+import { describeError, errorText } from "@/lib/zoho-response";
+
+const CACHE_TTL_MS = 10 * 60 * 1000;
+const COQL_LIMIT = 200;
+const PIPELINE_STAGES = ["Unsent", "Sent", "Acknowledged", "Approved", "Pending Close", "Declined", "Resubmitted"] as const;
+
+function isOpenClaim(deal: ZohoDeal): boolean {
+  const status = typeof deal.claim_status_definition === "string" ? deal.claim_status_definition.trim().toLowerCase() : "";
+  return status === "" || status === "open";
+}
+const DEAL_WORKERS = 3;
+const DB_NAME = "crm-dashboard";
+const STORE = "snapshots";
+const SNAPSHOT_KEY = "open-claims-v4";
+
+const FULL_FIELDS =
+  "Deal_Name, Claim_Stage, claim_date, Amount, claim_total_open_amount_in_usd, Account_Name, claim_status_definition, Modified_Time, Created_Time, Owner, Follow_Up_Date, Parent_Client, Carrier";
+
+interface Snapshot {
+  version: 1;
+  deals: ZohoDeal[];
+  accountNames: [string, string][];
+  accountCompanies: [string, string][];
+  carrierNames: [string, string][];
+  fetchedAt: number;
+}
+
+let deals: ZohoDeal[] = [];
+let accountNames: Map<string, string> | null = null;
+let accountCompanies: Map<string, string> | null = null;
+let carrierNames: Map<string, string> | null = null;
+let fetchedAt = 0;
+let refreshing = false;
+let lastError: string | null = null;
+let retryAfter = 0;
+let outsideWidget = false;
+let historyLoaded = false;
+let historyFlight: Promise<void> | null = null;
+let historyGeneration = 0;
+
+function openDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(STORE)) {
+        request.result.createObjectStore(STORE);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function restoreSnapshot(): Promise<void> {
+  try {
+    const db = await openDatabase();
+    const snapshot = await new Promise<Snapshot | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE, "readonly");
+      const request = tx.objectStore(STORE).get(SNAPSHOT_KEY);
+      request.onsuccess = () => resolve(request.result as Snapshot | undefined);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+    if (!snapshot || snapshot.version !== 1 || !Array.isArray(snapshot.deals) || snapshot.fetchedAt <= 0) return;
+    deals = snapshot.deals;
+    accountNames = new Map(snapshot.accountNames);
+    accountCompanies = new Map(snapshot.accountCompanies);
+    carrierNames = new Map(snapshot.carrierNames);
+    fetchedAt = snapshot.fetchedAt;
+    historyLoaded = countsAreStamped(deals);
+  } catch {
+    // A private window or a failed snapshot should still allow a live Zoho fetch.
+  }
+}
+
+async function persistSnapshot(snapshot: Snapshot): Promise<void> {
+  try {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).put(snapshot, SNAPSHOT_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // The in-memory snapshot is still usable for this session.
+  }
+}
+
+function publish(nextDeals: ZohoDeal[], owners: Map<string, string>, companies: Map<string, string>, carriers: Map<string, string>, at: number): void {
+  deals = nextDeals;
+  accountNames = owners;
+  accountCompanies = companies;
+  carrierNames = carriers;
+  fetchedAt = at;
+  refreshing = false;
+  lastError = null;
+  historyLoaded = countsAreStamped(nextDeals);
+  historyFlight = null;
+  historyGeneration += 1;
+  historyProgress = "";
+}
+
+function visibleDeals(): ZohoDeal[] {
+  if (!accountNames || !accountCompanies) return deals;
+  return deals.filter((deal) => !isTestDeal(deal, accountNames, accountCompanies));
+}
+
+function cacheReady(): boolean {
+  if (outsideWidget) return true;
+  return fetchedAt > 0 && accountNames !== null && accountCompanies !== null && carrierNames !== null && (deals.length > 0 || !lastError);
+}
+
+function currentSummary(accountable?: string): DashboardSummary {
+  return buildSummary(visibleDeals(), {
+    accountable,
+    accountNames,
+    accountCompanies,
+    lastSyncedAt: fetchedAt > 0 ? new Date(fetchedAt).toISOString() : null,
+    cacheReady: cacheReady(),
+    refreshing,
+    error: lastError,
+  });
+}
+
+interface CoqlPage<T> {
+  data?: T[];
+  info?: { more_records?: boolean };
+  code?: string;
+  message?: string;
+  details?: { limit?: number };
+}
+
+interface CoqlRows<T> {
+  rows: T[];
+  more: boolean;
+  hitCap: boolean;
+}
+
+interface AccountRow {
+  id: string;
+  Account_Name?: string | null;
+  Parent_Client_Owner?: string | { name: string } | null;
+}
+
+interface CarrierRow {
+  id: string;
+  Name?: string | null;
+}
+
+async function readPage<T>(selectQuery: string): Promise<CoqlRows<T>> {
+  let response: { status: number; body: unknown };
+  try {
+    response = await coql(selectQuery);
+  } catch (error) {
+    const message = describeError(error);
+    if (/limit exceeded/i.test(message)) return { rows: [], more: false, hitCap: true };
+    throw new Error(message);
+  }
+  if (response.status === 204 || response.body == null || response.body === "") {
+    return { rows: [], more: false, hitCap: false };
+  }
+  const page = response.body as CoqlPage<T>;
+  if (page.code && page.code !== "SUCCESS") {
+    if (page.code === "LIMIT_EXCEEDED" && (page.details?.limit ?? 0) >= 10_000) {
+      return { rows: Array.isArray(page.data) ? page.data : [], more: false, hitCap: true };
+    }
+    throw new Error(errorText(page.message) || `Zoho COQL ${response.status}`);
+  }
+  if (!Array.isArray(page.data)) throw new Error("Zoho COQL returned an invalid response");
+  const more = typeof page.info?.more_records === "boolean" ? page.info.more_records : page.data.length >= 200;
+  return { rows: page.data, more, hitCap: false };
+}
+
+async function fetchStage(stage: string): Promise<ZohoDeal[]> {
+  const records: ZohoDeal[] = [];
+  let lastId: string | null = null;
+  for (;;) {
+    const where: string = lastId ? `Claim_Stage = '${stage}' AND id > '${lastId}'` : `Claim_Stage = '${stage}'`;
+    const selectQuery = `SELECT ${FULL_FIELDS} FROM Deals WHERE ${where} ORDER BY id ASC LIMIT ${COQL_LIMIT}`;
+    const page: CoqlRows<ZohoDeal> = await readPage<ZohoDeal>(selectQuery);
+    if (page.hitCap) throw new Error(`Zoho ${stage} claims exceeded the COQL page cap before the list was complete.`);
+    if (page.rows.length === 0) break;
+    for (const deal of page.rows) {
+      if (isOpenClaim(deal)) records.push(deal);
+    }
+    if (!page.more) break;
+    const cursor: string | undefined = page.rows[page.rows.length - 1]?.id;
+    if (!cursor) throw new Error(`Zoho ${stage} claims returned an invalid pagination cursor`);
+    lastId = cursor;
+  }
+  return records;
+}
+
+async function fetchOpenClaims(): Promise<ZohoDeal[]> {
+  const seen = new Set<string>();
+  const all: ZohoDeal[] = [];
+  let nextStage = 0;
+
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = nextStage++;
+      if (index >= PIPELINE_STAGES.length) return;
+      const records = await fetchStage(PIPELINE_STAGES[index]);
+      for (const deal of records) {
+        if (seen.has(deal.id)) continue;
+        seen.add(deal.id);
+        all.push(deal);
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: DEAL_WORKERS }, () => worker()));
+  return all;
+}
+
+async function fetchAccountNames(): Promise<{ owners: Map<string, string>; companies: Map<string, string> }> {
+  const owners = new Map<string, string>();
+  const companies = new Map<string, string>();
+  let lastId: string | null = null;
+  for (;;) {
+    const where: string = lastId ? `id > '${lastId}'` : "id is not null";
+    const selectQuery = `SELECT id, Account_Name, Parent_Client_Owner FROM Accounts WHERE ${where} ORDER BY id ASC LIMIT 200`;
+    const page: CoqlRows<AccountRow> = await readPage<AccountRow>(selectQuery);
+    if (page.rows.length === 0) break;
+    for (const account of page.rows) {
+      if (!account.id) continue;
+      if (account.Account_Name) companies.set(account.id, account.Account_Name);
+      if (account.Parent_Client_Owner) {
+        const name =
+          typeof account.Parent_Client_Owner === "string"
+            ? account.Parent_Client_Owner
+            : account.Parent_Client_Owner.name ?? null;
+        if (name) owners.set(account.id, name);
+      }
+    }
+    if (!page.more) break;
+    const cursor: string | undefined = page.rows[page.rows.length - 1]?.id;
+    if (!cursor) throw new Error("Zoho Accounts COQL returned an invalid pagination cursor");
+    lastId = cursor;
+  }
+  return { owners, companies };
+}
+
+async function fetchCarrierNames(): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  let lastId: string | null = null;
+  for (;;) {
+    const where: string = lastId ? `id > '${lastId}'` : "id is not null";
+    const selectQuery = `SELECT id, Name FROM Carriers WHERE ${where} ORDER BY id ASC LIMIT 200`;
+    const page: CoqlRows<CarrierRow> = await readPage<CarrierRow>(selectQuery);
+    if (page.rows.length === 0) break;
+    for (const carrier of page.rows) {
+      if (carrier.id && carrier.Name) names.set(carrier.id, carrier.Name);
+    }
+    if (!page.more) break;
+    const cursor: string | undefined = page.rows[page.rows.length - 1]?.id;
+    if (!cursor) throw new Error("Zoho Carriers COQL returned an invalid pagination cursor");
+    lastId = cursor;
+  }
+  return names;
+}
+
+let historyProgress = "";
+
+function countsAreStamped(rows: ZohoDeal[]): boolean {
+  return rows.every((deal) => getClaimStage(deal) !== "Resubmitted" || typeof deal.No_of_Resubmissions === "number");
+}
+
+export function resubmissionProgress(): string {
+  return historyProgress;
+}
+
+async function stampResubmissionCounts(rows: ZohoDeal[]): Promise<void> {
+  clearResubmissionCountCache();
+  historyProgress = "Counting resubmittals…";
+  const counts = await loadResubmissionCounts((message) => {
+    historyProgress = message;
+  });
+  for (const deal of rows) {
+    if (getClaimStage(deal) === "Resubmitted") deal.No_of_Resubmissions = counts.get(deal.id) ?? 0;
+  }
+  historyProgress = "";
+}
+
+export function resubmissionCountsReady(): boolean {
+  return historyLoaded;
+}
+
+export async function ensureResubmissionCounts(): Promise<void> {
+  await prepare();
+  if (refreshing) {
+    await new Promise<void>((resolve) => {
+      const timer = window.setInterval(() => {
+        if (!refreshing) {
+          window.clearInterval(timer);
+          resolve();
+        }
+      }, 200);
+    });
+  }
+  if (historyLoaded) return;
+  const generation = historyGeneration;
+  if (!historyFlight) {
+    historyFlight = stampResubmissionCounts(deals).then(
+      () => {
+        if (generation !== historyGeneration) return;
+        historyLoaded = true;
+        historyProgress = "";
+        historyFlight = null;
+      },
+      (error: unknown) => {
+        if (generation === historyGeneration) {
+          historyFlight = null;
+          historyProgress = "";
+        }
+        throw error;
+      },
+    );
+  }
+  await historyFlight;
+}
+
+export async function countClaimResubmissions(dealId: string): Promise<number> {
+  await prepare();
+  return countDealResubmissions(dealId);
+}
+
+async function fetchAndPublish(): Promise<void> {
+  const [openDeals, accounts, carriers] = await Promise.all([
+    fetchOpenClaims(),
+    fetchAccountNames(),
+    fetchCarrierNames(),
+  ]);
+  const nextDeals = openDeals;
+  if (nextDeals.length === 0) {
+    lastError = "Zoho returned no open claims. The query completed without claim rows.";
+    refreshing = false;
+    historyProgress = "";
+    return;
+  }
+  await stampResubmissionCounts(nextDeals);
+  const at = Date.now();
+  publish(nextDeals, accounts.owners, accounts.companies, carriers, at);
+  await persistSnapshot({
+    version: 1,
+    deals: nextDeals,
+    accountNames: [...accounts.owners],
+    accountCompanies: [...accounts.companies],
+    carrierNames: [...carriers],
+    fetchedAt: at,
+  });
+}
+
+function beginRefresh(): boolean {
+  if (refreshing) return false;
+  refreshing = true;
+  void fetchAndPublish()
+    .catch((error: unknown) => {
+      lastError = describeError(error);
+      refreshing = false;
+      historyProgress = "";
+      retryAfter = Date.now() + 2 * 60 * 1000;
+    });
+  return true;
+}
+
+function ensureFresh(): void {
+  if (refreshing || outsideWidget) return;
+  if (fetchedAt > 0 && Date.now() - fetchedAt < CACHE_TTL_MS) return;
+  if (Date.now() < retryAfter) return;
+  beginRefresh();
+}
+
+const restored = restoreSnapshot();
+
+void restored.then(async () => {
+  await whenZohoReady();
+  if (!connectionAvailable()) {
+    outsideWidget = true;
+    if (fetchedAt === 0) {
+      lastError = "Open this dashboard as a Zoho CRM web tab so it can load claims through the zdbconnection connection.";
+    }
+    return;
+  }
+  ensureFresh();
+});
+
+async function prepare(): Promise<void> {
+  await restored;
+  await whenZohoReady();
+  if (!connectionAvailable()) {
+    outsideWidget = true;
+    if (fetchedAt === 0) {
+      lastError = "Open this dashboard as a Zoho CRM web tab so it can load claims through the zdbconnection connection.";
+    }
+    return;
+  }
+  outsideWidget = false;
+  ensureFresh();
+}
+
+export async function fetchDashboardSummary(accountable?: string): Promise<DashboardSummary> {
+  await prepare();
+  return currentSummary(accountable);
+}
+
+export async function fetchAccountables(): Promise<string[]> {
+  await prepare();
+  return accountableNames(visibleDeals(), accountNames);
+}
+
+export async function fetchMonthlyGoal(): Promise<MonthlyGoalProgress> {
+  await prepare();
+  const now = new Date();
+  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  return monthlyGoalProgress(visibleDeals(), goalForMonth(month), now);
+}
+
+export async function fetchDeals(params: ListDealsParams): Promise<Deal[]> {
+  await prepare();
+  const enriched = visibleDeals().map((deal) => enrichDeal(deal, accountNames, accountCompanies, carrierNames));
+  return filterDeals(enriched, params);
+}
+
+export async function fetchDeal(id: string): Promise<Deal | null> {
+  await prepare();
+  const raw = visibleDeals().find((deal) => deal.id === id);
+  if (!raw) return null;
+  return enrichDeal(raw, accountNames, accountCompanies, carrierNames);
+}
+
+export async function refreshFromZoho(): Promise<{ message: string }> {
+  await restored;
+  await whenZohoReady();
+  if (!connectionAvailable()) {
+    throw new Error("Zoho connection zdbconnection is unavailable. Open CRM Dashboard from a CRM web tab.");
+  }
+  outsideWidget = false;
+  const started = beginRefresh();
+  return { message: started ? "Refresh started" : "Refresh already in progress" };
+}

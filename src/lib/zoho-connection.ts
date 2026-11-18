@@ -1,0 +1,165 @@
+import { describeError, parseConnectionResponse, type CoqlPayload } from "@/lib/zoho-response";
+
+const CONNECTION_NAME = "zdbconnection";
+const CRM_API_ROOT = "https://www.zohoapis.com";
+const CRM_VERSION = "v5";
+
+const DC_API: Record<string, string> = {
+  "crm.zoho.com": "https://www.zohoapis.com",
+  "crm.zoho.eu": "https://www.zohoapis.eu",
+  "crm.zoho.in": "https://www.zohoapis.in",
+  "crm.zoho.com.au": "https://www.zohoapis.com.au",
+  "crm.zoho.jp": "https://www.zohoapis.jp",
+  "crm.zoho.ca": "https://www.zohoapis.ca",
+  "crm.zoho.sa": "https://www.zohoapis.sa",
+};
+
+const DC_CRM: Record<string, string> = {
+  "crm.zoho.com": "https://crm.zoho.com",
+  "crm.zoho.eu": "https://crm.zoho.eu",
+  "crm.zoho.in": "https://crm.zoho.in",
+  "crm.zoho.com.au": "https://crm.zoho.com.au",
+  "crm.zoho.jp": "https://crm.zoho.jp",
+  "crm.zoho.ca": "https://crm.zoho.ca",
+  "crm.zoho.sa": "https://crm.zoho.sa",
+};
+
+const ORG_ID = "796073821";
+const CANVAS_ID = "5540654000130215213";
+
+let boot: Promise<void> | null = null;
+
+export function whenZohoReady(): Promise<void> {
+  if (!boot) {
+    boot = new Promise((resolve) => {
+      const zoho = window.ZOHO;
+      // The widget runs inside a Zoho iframe. A top-level page, including local
+      // preview, never receives PageLoad, so do not wait for it there.
+      if (!zoho?.embeddedApp || window.self === window.top) {
+        resolve();
+        return;
+      }
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      zoho.embeddedApp.on("PageLoad", finish);
+      zoho.embeddedApp.init();
+      window.setTimeout(finish, 8000);
+    });
+  }
+  return boot;
+}
+
+export function connectionAvailable(): boolean {
+  if (window.self === window.top) return false;
+  const crm = window.ZOHO?.CRM;
+  return typeof crm?.CONNECTION?.invoke === "function" || typeof crm?.API?.coql === "function";
+}
+
+function hostFromContext(): string | null {
+  const sources = [window.location.href, document.referrer];
+  for (const source of sources) {
+    for (const host of Object.keys(DC_API)) {
+      if (source.includes(host)) return host;
+    }
+  }
+  return null;
+}
+
+export function crmApiBase(): string {
+  const host = hostFromContext();
+  return (host && DC_API[host]) || "https://www.zohoapis.com";
+}
+
+export function crmWebBase(): string {
+  const host = hostFromContext();
+  return (host && DC_CRM[host]) || "https://crm.zoho.com";
+}
+
+export function dealCanvasUrl(dealId: string): string {
+  return `${crmWebBase()}/crm/org${ORG_ID}/tab/Potentials/${dealId}/canvas/${CANVAS_ID}`;
+}
+
+type CoqlMode = "connection" | "sdk";
+let coqlMode: CoqlMode = "connection";
+
+function toQueryResult(payload: CoqlPayload): { status: number; body: CoqlPayload } {
+  if (!Array.isArray(payload.data) || payload.data.length === 0) return { status: 204, body: payload };
+  return { status: 200, body: payload };
+}
+
+async function coqlViaConnection(selectQuery: string, paramType: 2 | null, version: string): Promise<CoqlPayload> {
+  const request: ZohoConnectionRequest = {
+    url: `${CRM_API_ROOT}/crm/${version}/coql`,
+    method: "POST",
+    parameters: { select_query: selectQuery },
+  };
+  if (paramType !== null) request.param_type = paramType;
+  const raw = await window.ZOHO!.CRM.CONNECTION.invoke(CONNECTION_NAME, request);
+  return parseConnectionResponse(raw);
+}
+
+async function coqlViaSdk(selectQuery: string): Promise<CoqlPayload> {
+  const coqlApi = window.ZOHO?.CRM?.API?.coql;
+  if (typeof coqlApi !== "function") throw new Error("ZOHO.CRM.API.coql is not available in this widget");
+  return parseConnectionResponse(await coqlApi({ select_query: selectQuery }));
+}
+
+async function attempt(work: () => Promise<CoqlPayload>): Promise<{ ok: true; payload: CoqlPayload } | { ok: false; error: string }> {
+  try {
+    return { ok: true, payload: await work() };
+  } catch (error) {
+    const message = describeError(error);
+    if (/NO_DATA|no records|204/i.test(message)) return { ok: true, payload: { data: [] } };
+    return { ok: false, error: message || "COQL response had no data array" };
+  }
+}
+
+export async function coql(selectQuery: string, version = CRM_VERSION): Promise<{ status: number; body: unknown }> {
+  await whenZohoReady();
+  if (!connectionAvailable()) {
+    throw new Error("Zoho connection zdbconnection is unavailable. Open CRM Dashboard from a CRM web tab.");
+  }
+
+  const viaConnection = async (): Promise<{ ok: true; payload: CoqlPayload } | { ok: false; error: string }> => {
+    let lastError = "COQL response had no data array";
+    for (const paramType of [2, null] as const) {
+      const result = await attempt(() => coqlViaConnection(selectQuery, paramType, version));
+      if (result.ok || /limit exceeded/i.test(result.error)) return result;
+      lastError = result.error;
+    }
+    return { ok: false, error: lastError };
+  };
+
+  const viaSdk = () => attempt(() => coqlViaSdk(selectQuery));
+  const order: CoqlMode[] = coqlMode === "sdk" ? ["sdk", "connection"] : ["connection", "sdk"];
+  let lastError = "COQL response had no data array";
+
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const result = await Promise.race([
+      (async () => {
+        for (const mode of order) {
+          const attemptResult = mode === "sdk" ? await viaSdk() : await viaConnection();
+          if (attemptResult.ok) {
+            coqlMode = mode;
+            return toQueryResult(attemptResult.payload);
+          }
+          lastError = attemptResult.error;
+          if (/limit exceeded/i.test(lastError)) break;
+        }
+        throw new Error(lastError);
+      })(),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error("Zoho COQL timed out")), 60_000);
+      }),
+    ]);
+    return result;
+  } finally {
+    if (timeout) clearTimeout(timeout);
+  }
+}
+

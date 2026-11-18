@@ -1,0 +1,6 @@
+node_modules
+dist
+_extract
+.cursor
+*.zip
+!release/CRM-Dashboard-1.6.0.zip
