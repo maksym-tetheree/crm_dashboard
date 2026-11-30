@@ -26,6 +26,9 @@ const DC_CRM: Record<string, string> = {
 
 const ORG_ID = "796073821";
 const CANVAS_ID = "5540654000130215213";
+const CRM_PROXY = String(
+  import.meta.env.VITE_CRM_PROXY ?? "https://footwear-elections-unnecessary-synthetic.trycloudflare.com",
+).replace(/\/$/, "");
 
 let boot: Promise<void> | null = null;
 let parentReady = false;
@@ -70,6 +73,26 @@ export function connectionAvailable(): boolean {
   return typeof crm?.CONNECTION?.invoke === "function" || typeof crm?.API?.coql === "function";
 }
 
+function userFromRow(
+  userId: string,
+  row: {
+    id?: string;
+    full_name?: string;
+    email?: string;
+    role?: { name?: string };
+    profile?: { name?: string };
+  } | undefined,
+) {
+  if (!row) return null;
+  return {
+    id: String(row.id ?? userId),
+    fullName: String(row.full_name ?? ""),
+    email: String(row.email ?? ""),
+    role: row.role?.name,
+    profile: row.profile?.name,
+  };
+}
+
 export async function fetchCrmUser(userId: string): Promise<{
   id: string;
   fullName: string;
@@ -78,7 +101,21 @@ export async function fetchCrmUser(userId: string): Promise<{
   profile?: string;
 } | null> {
   await whenZohoReady();
-  if (!userId || !connectionAvailable()) return null;
+  if (!userId) return null;
+  if (!connectionAvailable()) {
+    if (!crmProxyEnabled()) return null;
+    try {
+      const response = await fetch(`${CRM_PROXY}/users/${encodeURIComponent(userId)}`);
+      if (!response.ok) return null;
+      const payload = (await response.json()) as {
+        users?: Array<{ id?: string; full_name?: string; email?: string; role?: { name?: string }; profile?: { name?: string } }>;
+        data?: Array<{ id?: string; full_name?: string; email?: string; role?: { name?: string }; profile?: { name?: string } }>;
+      };
+      return userFromRow(userId, payload.users?.[0] ?? payload.data?.[0]);
+    } catch {
+      return null;
+    }
+  }
   try {
     const request: ZohoConnectionRequest = {
       url: `${CRM_API_ROOT}/crm/${CRM_VERSION}/users/${encodeURIComponent(userId)}`,
@@ -86,22 +123,11 @@ export async function fetchCrmUser(userId: string): Promise<{
       param_type: 1,
     };
     const raw = await window.ZOHO!.CRM.CONNECTION.invoke(CONNECTION_NAME, request);
-    const payload = parseConnectionResponse(raw);
-    const row = (payload.users?.[0] ?? payload.data?.[0]) as {
-      id?: string;
-      full_name?: string;
-      email?: string;
-      role?: { name?: string };
-      profile?: { name?: string };
-    } | undefined;
-    if (!row) return null;
-    return {
-      id: String(row.id ?? userId),
-      fullName: String(row.full_name ?? ""),
-      email: String(row.email ?? ""),
-      role: row.role?.name,
-      profile: row.profile?.name,
+    const payload = parseConnectionResponse(raw) as {
+      users?: Array<{ id?: string; full_name?: string; email?: string; role?: { name?: string }; profile?: { name?: string } }>;
+      data?: Array<{ id?: string; full_name?: string; email?: string; role?: { name?: string }; profile?: { name?: string } }>;
     };
+    return userFromRow(userId, payload.users?.[0] ?? payload.data?.[0]);
   } catch {
     return null;
   }
@@ -129,6 +155,23 @@ export function crmWebBase(): string {
 
 export function dealCanvasUrl(dealId: string): string {
   return `${crmWebBase()}/crm/org${ORG_ID}/tab/Potentials/${dealId}/canvas/${CANVAS_ID}`;
+}
+
+export function crmProxyEnabled(): boolean {
+  return CRM_PROXY.length > 0;
+}
+
+async function coqlViaProxy(selectQuery: string): Promise<CoqlPayload> {
+  const response = await fetch(`${CRM_PROXY}/coql`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ select_query: selectQuery }),
+  });
+  const payload = (await response.json().catch(() => ({}))) as CoqlPayload & { message?: string };
+  if (!response.ok && !Array.isArray(payload.data)) {
+    throw new Error(payload.message || `CRM proxy returned ${response.status}`);
+  }
+  return payload;
 }
 
 type CoqlMode = "connection" | "sdk";
@@ -169,7 +212,10 @@ async function attempt(work: () => Promise<CoqlPayload>): Promise<{ ok: true; pa
 export async function coql(selectQuery: string, version = CRM_VERSION): Promise<{ status: number; body: unknown }> {
   await whenZohoReady();
   if (!connectionAvailable()) {
-    throw new Error("Zoho connection zdbconnection is unavailable. Open CRM Dashboard from a CRM web tab.");
+    if (!crmProxyEnabled()) {
+      throw new Error("Zoho connection zdbconnection is unavailable. Open CRM Dashboard from a CRM web tab.");
+    }
+    return toQueryResult(await coqlViaProxy(selectQuery));
   }
 
   const viaConnection = async (): Promise<{ ok: true; payload: CoqlPayload } | { ok: false; error: string }> => {

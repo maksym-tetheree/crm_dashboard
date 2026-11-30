@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { connectionAvailable, fetchCrmUser, whenZohoReady } from "@/lib/zoho-connection";
+import { fetchCrmUser, whenZohoReady } from "@/lib/zoho-connection";
 import { readWidgetUserId } from "@/lib/widget-user";
 
 export interface ZohoUser {
@@ -44,7 +44,7 @@ export function useZohoUser(): { user: ZohoUser | null; loading: boolean } {
             // The web tab can pass user_id without the current-user call.
           }
         }
-        if (next && !next.fullName && connectionAvailable()) {
+        if (next && !next.fullName) {
           const loaded = await fetchCrmUser(next.id);
           if (loaded) next = loaded;
         }

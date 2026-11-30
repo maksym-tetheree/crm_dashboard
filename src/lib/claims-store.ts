@@ -14,7 +14,7 @@ import {
 } from "@/lib/claims-logic";
 import { goalForMonth } from "@/lib/goals-store";
 import { clearResubmissionCountCache, countDealResubmissions, loadResubmissionCounts } from "@/lib/history-counts";
-import { coql, connectionAvailable, whenZohoReady } from "@/lib/zoho-connection";
+import { coql, connectionAvailable, crmProxyEnabled, whenZohoReady } from "@/lib/zoho-connection";
 import { describeError, errorText } from "@/lib/zoho-response";
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
@@ -383,6 +383,10 @@ function beginRefresh(): boolean {
   return true;
 }
 
+function canLoadClaims(): boolean {
+  return connectionAvailable() || crmProxyEnabled();
+}
+
 function outsideWidgetMessage(): string {
   if (window.self !== window.top) {
     return "Zoho did not connect to this page. Open it from the web tab widget, with serviceOrigin added by Zoho.";
@@ -401,7 +405,7 @@ const restored = restoreSnapshot();
 
 void restored.then(async () => {
   await whenZohoReady();
-  if (!connectionAvailable()) {
+  if (!canLoadClaims()) {
     outsideWidget = true;
     if (fetchedAt === 0) lastError = outsideWidgetMessage();
     return;
@@ -412,7 +416,7 @@ void restored.then(async () => {
 async function prepare(): Promise<void> {
   await restored;
   await whenZohoReady();
-  if (!connectionAvailable()) {
+  if (!canLoadClaims()) {
     outsideWidget = true;
     if (fetchedAt === 0) lastError = outsideWidgetMessage();
     return;
@@ -454,7 +458,7 @@ export async function fetchDeal(id: string): Promise<Deal | null> {
 export async function refreshFromZoho(): Promise<{ message: string }> {
   await restored;
   await whenZohoReady();
-  if (!connectionAvailable()) {
+  if (!canLoadClaims()) {
     throw new Error(outsideWidgetMessage());
   }
   outsideWidget = false;
