@@ -59,6 +59,43 @@ export function connectionAvailable(): boolean {
   return typeof crm?.CONNECTION?.invoke === "function" || typeof crm?.API?.coql === "function";
 }
 
+export async function fetchCrmUser(userId: string): Promise<{
+  id: string;
+  fullName: string;
+  email: string;
+  role?: string;
+  profile?: string;
+} | null> {
+  await whenZohoReady();
+  if (!userId || !connectionAvailable()) return null;
+  try {
+    const request: ZohoConnectionRequest = {
+      url: `${CRM_API_ROOT}/crm/${CRM_VERSION}/users/${encodeURIComponent(userId)}`,
+      method: "GET",
+      param_type: 1,
+    };
+    const raw = await window.ZOHO!.CRM.CONNECTION.invoke(CONNECTION_NAME, request);
+    const payload = parseConnectionResponse(raw);
+    const row = (payload.users?.[0] ?? payload.data?.[0]) as {
+      id?: string;
+      full_name?: string;
+      email?: string;
+      role?: { name?: string };
+      profile?: { name?: string };
+    } | undefined;
+    if (!row) return null;
+    return {
+      id: String(row.id ?? userId),
+      fullName: String(row.full_name ?? ""),
+      email: String(row.email ?? ""),
+      role: row.role?.name,
+      profile: row.profile?.name,
+    };
+  } catch {
+    return null;
+  }
+}
+
 function hostFromContext(): string | null {
   const sources = [window.location.href, document.referrer];
   for (const source of sources) {

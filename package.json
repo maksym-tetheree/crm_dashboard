@@ -1,6 +1,6 @@
 {
   "name": "crm-dashboard",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,7 +8,7 @@
     "build": "tsc -p tsconfig.json --noEmit && vite build",
     "package:widget": "npm run build && node scripts/package-widget.mjs",
     "release:minor": "npm version minor --no-git-tag-version",
-    "test": "node --experimental-strip-types --test src/lib/claims-logic.test.ts src/lib/zoho-response.test.ts src/lib/zoho-connection.test.ts"
+    "test": "node --experimental-strip-types --test src/lib/claims-logic.test.ts src/lib/zoho-response.test.ts src/lib/zoho-connection.test.ts src/lib/widget-user.test.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",
