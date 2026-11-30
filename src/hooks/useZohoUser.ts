@@ -25,7 +25,7 @@ export function useZohoUser(): { user: ZohoUser | null; loading: boolean } {
     void whenZohoReady()
       .then(async () => {
         const urlId = readWidgetUserId();
-        let next = urlId ? { id: urlId, fullName: "", email: "" } : null;
+        let next: ZohoUser | null = urlId ? { id: urlId, fullName: "", email: "" } : null;
         if (window.self !== window.top && window.ZOHO?.CRM?.CONFIG) {
           try {
             const response = await window.ZOHO.CRM.CONFIG.getCurrentUser();
