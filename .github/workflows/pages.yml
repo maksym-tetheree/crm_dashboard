@@ -31,6 +31,7 @@ jobs:
           mkdir -p site/app/assets
           cp dist/index.html site/app/widget.html
           cp dist/assets/* site/app/assets/
+          sed -i -E "s/(widget-[^\"?]+\.js)/\1?v=${GITHUB_SHA}/; s/(styles-[^\"?]+\.css)/\1?v=${GITHUB_SHA}/" site/app/widget.html
           cp public/favicon.svg site/app/favicon.svg
       - uses: actions/upload-pages-artifact@v3
         with:
