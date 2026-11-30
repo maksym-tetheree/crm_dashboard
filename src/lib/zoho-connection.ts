@@ -28,13 +28,13 @@ const ORG_ID = "796073821";
 const CANVAS_ID = "5540654000130215213";
 
 let boot: Promise<void> | null = null;
+let parentReady = false;
 
 export function whenZohoReady(): Promise<void> {
   if (!boot) {
     boot = new Promise((resolve) => {
       const zoho = window.ZOHO;
-      // The widget runs inside a Zoho iframe. A top-level page, including local
-      // preview, never receives PageLoad, so do not wait for it there.
+      // A top-level page never receives the CRM parent frame.
       if (!zoho?.embeddedApp || window.self === window.top) {
         resolve();
         return;
@@ -43,18 +43,29 @@ export function whenZohoReady(): Promise<void> {
       const finish = () => {
         if (settled) return;
         settled = true;
+        parentReady = true;
         resolve();
       };
       zoho.embeddedApp.on("PageLoad", finish);
-      zoho.embeddedApp.init();
-      window.setTimeout(finish, 8000);
+      try {
+        const pending = zoho.embeddedApp.init();
+        if (pending && typeof (pending as Promise<void>).then === "function") {
+          void (pending as Promise<void>).then(finish).catch(() => undefined);
+        }
+      } catch {
+        // The SDK throws when the parent frame has not answered yet.
+      }
+      window.setTimeout(() => {
+        if (!settled) resolve();
+        settled = true;
+      }, 8000);
     });
   }
   return boot;
 }
 
 export function connectionAvailable(): boolean {
-  if (window.self === window.top) return false;
+  if (window.self === window.top || !parentReady) return false;
   const crm = window.ZOHO?.CRM;
   return typeof crm?.CONNECTION?.invoke === "function" || typeof crm?.API?.coql === "function";
 }

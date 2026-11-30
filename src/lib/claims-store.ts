@@ -383,6 +383,13 @@ function beginRefresh(): boolean {
   return true;
 }
 
+function outsideWidgetMessage(): string {
+  if (window.self !== window.top) {
+    return "Zoho did not connect to this page. Open it from the web tab widget, with serviceOrigin added by Zoho.";
+  }
+  return "Open this dashboard as a Zoho CRM web tab so it can load claims through the zdbconnection connection.";
+}
+
 function ensureFresh(): void {
   if (refreshing || outsideWidget) return;
   if (fetchedAt > 0 && Date.now() - fetchedAt < CACHE_TTL_MS) return;
@@ -396,9 +403,7 @@ void restored.then(async () => {
   await whenZohoReady();
   if (!connectionAvailable()) {
     outsideWidget = true;
-    if (fetchedAt === 0) {
-      lastError = "Open this dashboard as a Zoho CRM web tab so it can load claims through the zdbconnection connection.";
-    }
+    if (fetchedAt === 0) lastError = outsideWidgetMessage();
     return;
   }
   ensureFresh();
@@ -409,9 +414,7 @@ async function prepare(): Promise<void> {
   await whenZohoReady();
   if (!connectionAvailable()) {
     outsideWidget = true;
-    if (fetchedAt === 0) {
-      lastError = "Open this dashboard as a Zoho CRM web tab so it can load claims through the zdbconnection connection.";
-    }
+    if (fetchedAt === 0) lastError = outsideWidgetMessage();
     return;
   }
   outsideWidget = false;
@@ -452,7 +455,7 @@ export async function refreshFromZoho(): Promise<{ message: string }> {
   await restored;
   await whenZohoReady();
   if (!connectionAvailable()) {
-    throw new Error("Zoho connection zdbconnection is unavailable. Open CRM Dashboard from a CRM web tab.");
+    throw new Error(outsideWidgetMessage());
   }
   outsideWidget = false;
   const started = beginRefresh();
