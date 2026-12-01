@@ -26,9 +26,7 @@ const DC_CRM: Record<string, string> = {
 
 const ORG_ID = "796073821";
 const CANVAS_ID = "5540654000130215213";
-const CRM_PROXY = String(
-  import.meta.env.VITE_CRM_PROXY ?? "https://footwear-elections-unnecessary-synthetic.trycloudflare.com",
-).replace(/\/$/, "");
+const CRM_PROXY = String(import.meta.env.VITE_CRM_PROXY ?? "").replace(/\/$/, "");
 
 let boot: Promise<void> | null = null;
 let parentReady = false;
