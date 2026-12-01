@@ -15,18 +15,6 @@
         if (window.parent === window) return;
         var zoho = window.ZOHO;
         if (!zoho || !zoho.embeddedApp) return;
-        window.__zohoParentMessages = 0;
-        window.__zohoParentReady = false;
-        window.addEventListener("message", function (event) {
-          if (event.source !== window.parent) return;
-          window.__zohoParentMessages += 1;
-          var payload = event.data;
-          if (typeof payload === "string") {
-            try { payload = JSON.parse(payload); } catch (error) { return; }
-          }
-          var name = payload && payload.eventName ? String(payload.eventName) : "";
-          if (name === "SET_CONTEXT" || name === "PageLoad") window.__zohoParentReady = true;
-        });
         try {
           var pending = zoho.embeddedApp.init();
           window.__zohoInit = pending;

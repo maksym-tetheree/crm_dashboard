@@ -28,6 +28,8 @@ interface ZohoCurrentUserResponse {
 interface Window {
   __zohoParentReady?: boolean;
   __zohoParentMessages?: number;
+  __zohoParentLast?: string;
+  __zohoParentWatch?: boolean;
   __zohoInit?: void | Promise<void>;
   ZOHO?: {
     embeddedApp: ZohoEmbededApp;

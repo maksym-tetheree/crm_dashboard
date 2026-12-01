@@ -57,7 +57,7 @@ function noteParentReady(): void {
 export function zohoBridgeStatus(): string {
   const serviceOrigin = new URLSearchParams(window.location.search).get("serviceOrigin") || "missing";
   const parent = window.location.ancestorOrigins?.[0] || "unknown";
-  return `serviceOrigin ${serviceOrigin}, parent ${parent}, messages ${window.__zohoParentMessages ?? 0}`;
+  return `serviceOrigin ${serviceOrigin}, parent ${parent}, messages ${window.__zohoParentMessages ?? 0}, last ${window.__zohoParentLast || "none"}`;
 }
 
 export function whenZohoReady(): Promise<void> {

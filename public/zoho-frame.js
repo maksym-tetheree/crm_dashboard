@@ -59,6 +59,63 @@
     return url.toString();
   }
 
+  function describeParentMessage(data) {
+    var payload = data;
+    if (typeof data === "string") {
+      try {
+        payload = JSON.parse(data);
+      } catch (error) {
+        return "string:" + data.slice(0, 140);
+      }
+    }
+    if (!payload || typeof payload !== "object") return typeof data;
+    var name = payload.eventName || payload.event || payload.action || "";
+    var type = payload.type || "";
+    var keys = [];
+    try {
+      keys = Object.keys(payload).slice(0, 8);
+    } catch (error) {}
+    return String(type) + "/" + String(name) + "[" + keys.join(",") + "]";
+  }
+
+  function acceptsParentContext(data) {
+    var payload = data;
+    if (typeof data === "string") {
+      if (/SET_CONTEXT|PageLoad|__APP_INIT__/.test(data)) return true;
+      try {
+        payload = JSON.parse(data);
+      } catch (error) {
+        return false;
+      }
+    }
+    if (!payload || typeof payload !== "object") return false;
+    var name = String(payload.eventName || payload.event || payload.action || "");
+    return name === "SET_CONTEXT" || name === "PageLoad" || name === "__APP_INIT__";
+  }
+
+  function watchParent(win) {
+    if (win.__zohoParentWatch) return;
+    win.__zohoParentWatch = true;
+    win.__zohoParentMessages = 0;
+    win.__zohoParentReady = false;
+    win.__zohoParentLast = "";
+    win.addEventListener("message", function (event) {
+      var fromParent = false;
+      try {
+        fromParent = event.source === win.parent;
+      } catch (error) {}
+      var fromZoho = false;
+      try {
+        var host = new URL(event.origin).hostname;
+        fromZoho = /(^|\.)zoho\.(com|eu|in|jp|ca|sa)$/.test(host) || host.endsWith(".zoho.com.au");
+      } catch (error) {}
+      if (!fromParent && !fromZoho) return;
+      if (fromParent) win.__zohoParentMessages += 1;
+      win.__zohoParentLast = (fromParent ? "parent " : "frame ") + describeParentMessage(event.data);
+      if (acceptsParentContext(event.data)) win.__zohoParentReady = true;
+    });
+  }
+
   function install(win) {
     var framed = false;
     try {
@@ -66,7 +123,9 @@
     } catch (error) {
       framed = true;
     }
-    if (!framed || !win.history || typeof win.history.replaceState !== "function") return;
+    if (!framed) return;
+    watchParent(win);
+    if (!win.history || typeof win.history.replaceState !== "function") return;
     var next = sanitizeZohoFrameHref(win.location.href, {
       framed: true,
       ancestorOrigins: win.location.ancestorOrigins,
@@ -82,6 +141,8 @@
     zohoOrigin: zohoOrigin,
     sdkServiceOrigin: sdkServiceOrigin,
     sanitizeZohoFrameHref: sanitizeZohoFrameHref,
+    describeParentMessage: describeParentMessage,
+    acceptsParentContext: acceptsParentContext,
     install: install,
   };
 });

@@ -5,14 +5,16 @@ import test from "node:test";
 import vm from "node:vm";
 
 const frameSource = readFileSync(path.resolve(import.meta.dirname, "../../public/zoho-frame.js"), "utf8");
-const frameSandbox = { module: { exports: {} as Record<string, unknown> }, URL, decodeURIComponent };
+const frameSandbox = { module: { exports: {} as Record<string, unknown> }, URL, decodeURIComponent, JSON, Object };
 vm.runInNewContext(frameSource, frameSandbox);
-const { sanitizeZohoFrameHref, sdkServiceOrigin } = frameSandbox.module.exports as {
+const { sanitizeZohoFrameHref, sdkServiceOrigin, describeParentMessage, acceptsParentContext } = frameSandbox.module.exports as {
   sanitizeZohoFrameHref: (
     href: string,
     context: { framed: boolean; ancestorOrigins?: string[]; referrer?: string },
   ) => string;
   sdkServiceOrigin: (href: string) => string;
+  describeParentMessage: (data: unknown) => string;
+  acceptsParentContext: (data: unknown) => boolean;
 };
 
 const page = "https://maksym-tetheree.github.io/crm_dashboard/app/widget.html";
@@ -65,6 +67,17 @@ test("a framed page without serviceOrigin uses the parent Zoho origin", () => {
   });
   assert.equal(sdkServiceOrigin(next), "https://crm.zoho.eu");
   assert.equal(new URL(next).searchParams.get("frameorigin"), "https://crm.zoho.eu");
+});
+
+test("a plain SET_CONTEXT string is still the widget handshake", () => {
+  assert.equal(acceptsParentContext("SET_CONTEXT"), true);
+  assert.equal(describeParentMessage("SET_CONTEXT"), "string:SET_CONTEXT");
+});
+
+test("a framework event is described without dropping its name", () => {
+  const message = { type: "FRAMEWORK.EVENT", eventName: "SET_CONTEXT", data: { uniqueID: "1" } };
+  assert.equal(acceptsParentContext(message), true);
+  assert.equal(describeParentMessage(message), "FRAMEWORK.EVENT/SET_CONTEXT[type,eventName,data]");
 });
 
 test("a top-level page is left unchanged", () => {
