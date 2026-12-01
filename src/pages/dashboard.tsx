@@ -368,6 +368,18 @@ export default function Dashboard() {
     return () => window.clearInterval(timer);
   }, [refreshBusy]);
 
+  useEffect(() => {
+    const onSynced = () => {
+      void queryClient.invalidateQueries({ queryKey: getGetDashboardSummaryQueryKey() });
+      toast({
+        title: 'Sync complete',
+        description: 'The dashboard is showing the latest claims.',
+      });
+    };
+    window.addEventListener('crm-dashboard-synced', onSynced);
+    return () => window.removeEventListener('crm-dashboard-synced', onSynced);
+  }, [queryClient]);
+
   const handleRefresh = async () => {
     if (refreshBusy) return;
     flushSync(() => {
@@ -380,6 +392,13 @@ export default function Dashboard() {
       const result = await refreshFromZoho();
       if (!result.started) {
         owns = false;
+        return;
+      }
+      if (!result.updated) {
+        toast({
+          title: 'Zoho export started',
+          description: 'The button is ready again. The numbers update when the pull finishes.',
+        });
         return;
       }
       await queryClient.invalidateQueries({ queryKey: getGetDashboardSummaryQueryKey() });

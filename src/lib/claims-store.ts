@@ -460,8 +460,10 @@ function isPublishedBoard(value: unknown): value is PublishedBoard {
 }
 
 async function fetchPublishedSummary(): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 12_000);
   try {
-    const response = await fetch(publishedFileUrl("summary.json"), { cache: "no-store" });
+    const response = await fetch(publishedFileUrl("summary.json"), { cache: "no-store", signal: controller.signal });
     if (!response.ok) return false;
     const board = (await response.json()) as unknown;
     if (!isPublishedBoard(board)) return false;
@@ -474,6 +476,8 @@ async function fetchPublishedSummary(): Promise<boolean> {
     return true;
   } catch {
     return false;
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 
@@ -595,8 +599,10 @@ function dealFromListRow(row: unknown[]): Deal {
 }
 
 async function fetchPublishedLists(): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 30_000);
   try {
-    const response = await fetch(publishedFileUrl("lists.json"), { cache: "no-store" });
+    const response = await fetch(publishedFileUrl("lists.json"), { cache: "no-store", signal: controller.signal });
     if (!response.ok) return false;
     const body = (await response.json()) as { version?: number; rows?: unknown[] };
     if (body.version !== 1 || !Array.isArray(body.rows)) return false;
@@ -604,6 +610,8 @@ async function fetchPublishedLists(): Promise<boolean> {
     return publishedDeals.length > 0;
   } catch {
     return false;
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 
@@ -701,7 +709,7 @@ async function liveSyncAvailable(): Promise<boolean> {
   if (crmProxyEnabled()) return true;
   if (window.self === window.top) return false;
   const probe = probeCrmConnection();
-  const timeout = new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 8_000));
+  const timeout = new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 3_000));
   return Promise.race([probe, timeout]);
 }
 
@@ -751,61 +759,104 @@ async function waitForExportRun(token: string, startedAt: number): Promise<void>
 async function waitForNewerSummary(previousFetchedAt: number, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if ((await fetchPublishedSummary()) && fetchedAt > previousFetchedAt) return true;
-    await delay(5_000);
+    const loaded = await fetchPublishedSummary();
+    if (loaded && fetchedAt > previousFetchedAt) return true;
+    await delay(4_000);
   }
   return false;
+}
+
+let summaryWatch = 0;
+
+function watchForPublishedUpdate(previousFetchedAt: number): void {
+  if (summaryWatch) window.clearInterval(summaryWatch);
+  const deadline = Date.now() + 8 * 60 * 1000;
+  summaryWatch = window.setInterval(() => {
+    if (Date.now() > deadline) {
+      window.clearInterval(summaryWatch);
+      summaryWatch = 0;
+      return;
+    }
+    void fetchPublishedSummary().then(async (loaded) => {
+      if (!loaded || fetchedAt <= previousFetchedAt) return;
+      window.clearInterval(summaryWatch);
+      summaryWatch = 0;
+      await loadPublishedLists(true);
+      window.dispatchEvent(new CustomEvent("crm-dashboard-synced"));
+    });
+  }, 10_000);
 }
 
 async function requestPublishedExport(): Promise<boolean> {
-  const token = dispatchToken();
-  if (token) {
-    const response = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/${GITHUB_WORKFLOW}/dispatches`, {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 10_000);
+  try {
+    const token = dispatchToken();
+    if (token) {
+      const response = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/${GITHUB_WORKFLOW}/dispatches`, {
+        method: "POST",
+        headers: { ...githubHeaders(token), "Content-Type": "application/json" },
+        body: JSON.stringify({ ref: "main" }),
+        signal: controller.signal,
+      });
+      if (response.status !== 204) throw new Error("The Zoho export could not be started.");
+      return true;
+    }
+    const response = await fetch(`https://ntfy.sh/${SYNC_TOPIC}`, {
       method: "POST",
-      headers: { ...githubHeaders(token), "Content-Type": "application/json" },
-      body: JSON.stringify({ ref: "main" }),
+      body: "sync",
+      headers: { "Content-Type": "text/plain" },
+      signal: controller.signal,
     });
-    if (response.status !== 204) throw new Error("The Zoho export could not be started.");
-    return true;
+    if (!response.ok) throw new Error("The Zoho export could not be started.");
+    return false;
+  } finally {
+    window.clearTimeout(timer);
   }
-  const response = await fetch(`https://ntfy.sh/${SYNC_TOPIC}`, {
-    method: "POST",
-    body: "sync",
-    headers: { "Content-Type": "text/plain" },
-  });
-  if (!response.ok) throw new Error("The Zoho export could not be started.");
-  return false;
 }
 
-async function syncFromPublishedFiles(previousFetchedAt: number): Promise<void> {
+async function syncFromPublishedFiles(previousFetchedAt: number): Promise<boolean> {
   historyProgress = "Starting the Zoho export…";
   const startedAt = Date.now();
   const immediate = await requestPublishedExport();
   historyProgress = "Pulling open claims from Zoho…";
   if (immediate) await waitForExportRun(dispatchToken(), startedAt);
-  const fresh = await waitForNewerSummary(previousFetchedAt, immediate ? 3 * 60 * 1000 : 12 * 60 * 1000);
-  if (!fresh) throw new Error("The Zoho export did not finish yet. Click Refresh again in a minute.");
+  const fresh = await waitForNewerSummary(previousFetchedAt, immediate ? 45_000 : 25_000);
+  if (!fresh) {
+    watchForPublishedUpdate(previousFetchedAt);
+    return false;
+  }
   historyProgress = "Loading the new claims…";
   const loaded = await loadPublishedLists(true);
   if (!loaded) throw new Error("The claims list could not be loaded.");
+  return true;
 }
 
-export async function refreshFromZoho(): Promise<{ message: string; started: boolean }> {
-  if (refreshing) return { message: "Refresh already in progress", started: false };
+export async function refreshFromZoho(): Promise<{ message: string; started: boolean; updated: boolean }> {
+  if (refreshing) return { message: "Refresh already in progress", started: false, updated: false };
   refreshing = true;
   historyProgress = "Checking the Zoho connection…";
   const previousFetchedAt = fetchedAt;
   try {
     if (await liveSyncAvailable()) {
       historyProgress = "Pulling open claims from Zoho…";
-      await fetchAndPublish();
-      if (!(fetchedAt > previousFetchedAt) || lastError) {
-        throw new Error(lastError || "Zoho did not return newer claims.");
+      let timer = 0;
+      try {
+        await Promise.race([
+          fetchAndPublish(),
+          new Promise<void>((_, reject) => {
+            timer = window.setTimeout(() => reject(new Error("Zoho took too long to return the claims.")), 45_000);
+          }),
+        ]);
+      } catch {
+        // The published export below still requests a fresh snapshot.
+      } finally {
+        window.clearTimeout(timer);
       }
-      return { message: "Refresh finished", started: true };
+      if (fetchedAt > previousFetchedAt && !lastError) return { message: "Refresh finished", started: true, updated: true };
     }
-    await syncFromPublishedFiles(previousFetchedAt);
-    return { message: "Refresh finished", started: true };
+    const updated = await syncFromPublishedFiles(previousFetchedAt);
+    return { message: updated ? "Refresh finished" : "Export started", started: true, updated };
   } finally {
     historyProgress = "";
     refreshing = false;

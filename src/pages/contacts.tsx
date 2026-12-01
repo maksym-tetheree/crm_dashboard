@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { useLocation, useSearch } from 'wouter';
 import { useListDeals, getListDealsQueryKey, getGetDashboardSummaryQueryKey, useGetDashboardAccountables, useGetDashboardSummary } from '@/api/client';
 import type { ListDealsParams } from '@/api/client';
@@ -104,6 +104,16 @@ export default function Contacts() {
     });
   }, [loadedDeals, search, effectiveStage, effectiveAging, effectiveResubmissions, effectiveAmount, effectiveAccountable]);
 
+  useEffect(() => {
+    const onSynced = () => {
+      void queryClient.invalidateQueries({ queryKey: getGetDashboardSummaryQueryKey() });
+      void queryClient.invalidateQueries({ queryKey: getListDealsQueryKey(ALL_CLAIMS) });
+      toast({ title: 'Sync complete', description: 'The claims list is showing the latest claims.' });
+    };
+    window.addEventListener('crm-dashboard-synced', onSynced);
+    return () => window.removeEventListener('crm-dashboard-synced', onSynced);
+  }, [queryClient]);
+
   const handleRefresh = async () => {
     if (isRefreshing) return;
     flushSync(() => setIsRefreshing(true));
@@ -113,6 +123,13 @@ export default function Contacts() {
       const result = await refreshFromZoho();
       if (!result.started) {
         owns = false;
+        return;
+      }
+      if (!result.updated) {
+        toast({
+          title: 'Zoho export started',
+          description: 'The button is ready again. The list updates when the pull finishes.',
+        });
         return;
       }
       await queryClient.invalidateQueries({ queryKey: getGetDashboardSummaryQueryKey() });
