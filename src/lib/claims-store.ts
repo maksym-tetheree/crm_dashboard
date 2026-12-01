@@ -14,7 +14,7 @@ import {
 } from "@/lib/claims-logic";
 import { goalForMonth } from "@/lib/goals-store";
 import { clearResubmissionCountCache, countDealResubmissions, loadResubmissionCounts } from "@/lib/history-counts";
-import { coql, connectionAvailable, crmProxyEnabled, probeCrmConnection, whenZohoReady } from "@/lib/zoho-connection";
+import { coql, connectionAvailable, crmProxyEnabled, probeCrmConnection, whenZohoReady, zohoBridgeStatus } from "@/lib/zoho-connection";
 import { describeError, errorText } from "@/lib/zoho-response";
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
@@ -400,7 +400,7 @@ async function waitForClaimsSource(): Promise<boolean> {
 
 function outsideWidgetMessage(): string {
   if (window.self !== window.top) {
-    return "Zoho did not connect to this page. Open it from the web tab widget, with serviceOrigin added by Zoho.";
+    return `Zoho did not connect to this page. Open it from the web tab widget, with serviceOrigin added by Zoho. (${zohoBridgeStatus()})`;
   }
   return "Open this dashboard as a Zoho CRM web tab so it can load claims through the zdbconnection connection.";
 }

@@ -50,6 +50,16 @@ function watchParentFrame() {
   });
 }
 
+function noteParentReady(): void {
+  if (window.__zohoParentReady) parentReady = true;
+}
+
+export function zohoBridgeStatus(): string {
+  const serviceOrigin = new URLSearchParams(window.location.search).get("serviceOrigin") || "missing";
+  const parent = window.location.ancestorOrigins?.[0] || "unknown";
+  return `serviceOrigin ${serviceOrigin}, parent ${parent}, messages ${window.__zohoParentMessages ?? 0}`;
+}
+
 export function whenZohoReady(): Promise<void> {
   if (!boot) {
     boot = new Promise((resolve) => {
@@ -60,6 +70,7 @@ export function whenZohoReady(): Promise<void> {
         return;
       }
       watchParentFrame();
+      noteParentReady();
       let resolved = false;
       const finish = () => {
         parentReady = true;
@@ -67,9 +78,13 @@ export function whenZohoReady(): Promise<void> {
         resolved = true;
         resolve();
       };
+      if (parentReady) {
+        finish();
+        return;
+      }
       zoho.embeddedApp.on("PageLoad", finish);
       try {
-        const pending = zoho.embeddedApp.init();
+        const pending = window.__zohoInit || zoho.embeddedApp.init();
         if (pending && typeof (pending as Promise<void>).then === "function") {
           void (pending as Promise<void>).then(finish).catch(() => undefined);
         }
@@ -77,6 +92,7 @@ export function whenZohoReady(): Promise<void> {
         // The SDK throws when the parent frame has not answered yet.
       }
       window.setTimeout(() => {
+        noteParentReady();
         if (resolved) return;
         resolved = true;
         resolve();
@@ -87,6 +103,7 @@ export function whenZohoReady(): Promise<void> {
 }
 
 export function connectionAvailable(): boolean {
+  noteParentReady();
   if (window.self === window.top || !parentReady) return false;
   const crm = window.ZOHO?.CRM;
   return typeof crm?.CONNECTION?.invoke === "function" || typeof crm?.API?.coql === "function";

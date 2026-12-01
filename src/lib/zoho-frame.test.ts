@@ -40,11 +40,16 @@ test("a hash glued onto serviceOrigin is removed before the SDK reads it", () =>
   assert.equal(new URL(next).hash, "");
 });
 
-test("serviceOrigin is replaced when it is not the parent Zoho origin", () => {
+test("a Zoho-provided serviceOrigin is kept when the parent origin differs", () => {
   const href = `${page}?serviceOrigin=${encodeURIComponent("https://crm.zoho.com")}&frameorigin=${encodeURIComponent("https://crm.zoho.com")}`;
-  const next = sanitizeZohoFrameHref(href, { framed: true, ancestorOrigins: ["https://crm.zoho.eu"] });
-  assert.equal(sdkServiceOrigin(next), "https://crm.zoho.eu");
-  assert.equal(new URL(next).searchParams.get("frameorigin"), "https://crm.zoho.eu");
+  assert.equal(sanitizeZohoFrameHref(href, { framed: true, ancestorOrigins: ["https://crm.zoho.eu"] }), href);
+});
+
+test("a repaired url does not add an extra query parameter", () => {
+  const href = `${page}?serviceOrigin=https://crm.zoho.com#/dashboard`;
+  const next = sanitizeZohoFrameHref(href, { framed: true });
+  assert.equal(new URL(next).searchParams.get("zsdk"), null);
+  assert.equal(sdkServiceOrigin(next), "https://crm.zoho.com");
 });
 
 test("a matching parent origin is left in place", () => {

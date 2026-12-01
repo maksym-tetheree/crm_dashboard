@@ -10,6 +10,32 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <script src="./zoho-frame.js"></script>
     <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>
+    <script>
+      (function () {
+        if (window.parent === window) return;
+        var zoho = window.ZOHO;
+        if (!zoho || !zoho.embeddedApp) return;
+        window.__zohoParentMessages = 0;
+        window.__zohoParentReady = false;
+        window.addEventListener("message", function (event) {
+          if (event.source !== window.parent) return;
+          window.__zohoParentMessages += 1;
+          var payload = event.data;
+          if (typeof payload === "string") {
+            try { payload = JSON.parse(payload); } catch (error) { return; }
+          }
+          var name = payload && payload.eventName ? String(payload.eventName) : "";
+          if (name === "SET_CONTEXT" || name === "PageLoad") window.__zohoParentReady = true;
+        });
+        try {
+          var pending = zoho.embeddedApp.init();
+          window.__zohoInit = pending;
+          if (pending && typeof pending.then === "function") {
+            pending.then(function () { window.__zohoParentReady = true; });
+          }
+        } catch (error) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

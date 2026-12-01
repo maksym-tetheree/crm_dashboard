@@ -26,6 +26,9 @@ interface ZohoCurrentUserResponse {
 }
 
 interface Window {
+  __zohoParentReady?: boolean;
+  __zohoParentMessages?: number;
+  __zohoInit?: void | Promise<void>;
   ZOHO?: {
     embeddedApp: ZohoEmbededApp;
     CRM: {

@@ -48,14 +48,13 @@
     }
     var declared = zohoOrigin(url.searchParams.get("serviceOrigin") || "");
     var parentOrigin = firstZohoOrigin(context.ancestorOrigins);
-    // postMessage only reaches the parent when serviceOrigin is that parent's origin.
-    var origin = parentOrigin || declared || zohoOrigin(context.referrer || "") || "https://crm.zoho.com";
-    var frame = parentOrigin || zohoOrigin(url.searchParams.get("frameorigin") || "") || origin;
-    if (sdkServiceOrigin(href) === origin && zohoOrigin(url.searchParams.get("frameorigin") || "") === frame) return href;
+    // Keep the origin Zoho already put on the URL. Replacing it reloads the
+    // iframe and the CRM parent then ignores REGISTER.
+    var origin = declared || parentOrigin || zohoOrigin(context.referrer || "") || "https://crm.zoho.com";
+    var frame = zohoOrigin(url.searchParams.get("frameorigin") || "") || origin;
+    if (sdkServiceOrigin(href) === origin && zohoOrigin(url.searchParams.get("frameorigin") || "") === frame && href.indexOf("#") === -1) return href;
     url.searchParams.set("serviceOrigin", origin);
     url.searchParams.set("frameorigin", frame);
-    // Keep serviceOrigin off the end so a hash cannot stick to it.
-    url.searchParams.set("zsdk", "1");
     url.hash = "";
     return url.toString();
   }
@@ -67,14 +66,16 @@
     } catch (error) {
       framed = true;
     }
-    if (!framed) return;
+    if (!framed || !win.history || typeof win.history.replaceState !== "function") return;
     var next = sanitizeZohoFrameHref(win.location.href, {
       framed: true,
       ancestorOrigins: win.location.ancestorOrigins,
       referrer: win.document.referrer,
     });
     if (!next || next === win.location.href) return;
-    win.location.replace(next);
+    // replaceState keeps this document. location.replace reloads the iframe and
+    // Zoho drops the widget parent reference.
+    win.history.replaceState(null, "", next);
   }
 
   return {
