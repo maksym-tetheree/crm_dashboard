@@ -4,6 +4,9 @@ const port = Number(process.env.PORT || 8787);
 const clientId = process.env.ZOHO_CLIENT_ID || "";
 const clientSecret = process.env.ZOHO_CLIENT_SECRET || "";
 const refreshToken = process.env.ZOHO_REFRESH_TOKEN || "";
+const accountsUrl = (process.env.ZOHO_ACCOUNTS_URL || "https://accounts.zoho.com").replace(/\/$/, "");
+const defaultApiUrl = (process.env.ZOHO_API_URL || "https://www.zohoapis.com").replace(/\/$/, "");
+const refreshBeforeExpiryMs = 2 * 60 * 1000;
 const allowedOrigins = new Set([
   "https://maksym-tetheree.github.io",
   "https://crm.zoho.com",
@@ -15,6 +18,7 @@ const allowedOrigins = new Set([
 
 let accessToken = "";
 let accessExpiresAt = 0;
+let apiDomain = defaultApiUrl;
 
 function corsHeaders(origin) {
   const allow = origin && allowedOrigins.has(origin) ? origin : "https://maksym-tetheree.github.io";
@@ -27,8 +31,8 @@ function corsHeaders(origin) {
 }
 
 async function bearer() {
-  if (accessToken && Date.now() < accessExpiresAt) return accessToken;
-  const response = await fetch("https://accounts.zoho.com/oauth/v2/token", {
+  if (accessToken && Date.now() < accessExpiresAt - refreshBeforeExpiryMs) return accessToken;
+  const response = await fetch(`${accountsUrl}/oauth/v2/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -43,13 +47,15 @@ async function bearer() {
     throw new Error(body.error || "Zoho did not return an access token");
   }
   accessToken = body.access_token;
-  accessExpiresAt = Date.now() + Math.max(60, (body.expires_in || 3600) - 60) * 1000;
+  if (body.api_domain) apiDomain = String(body.api_domain).replace(/\/$/, "");
+  const expiresIn = Number(body.expires_in) || 3600;
+  accessExpiresAt = Date.now() + expiresIn * 1000;
   return accessToken;
 }
 
 async function zoho(path, options) {
   const token = await bearer();
-  const response = await fetch(`https://www.zohoapis.com${path}`, {
+  const response = await fetch(`${apiDomain}${path}`, {
     ...options,
     headers: {
       Authorization: `Zoho-oauthtoken ${token}`,

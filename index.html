@@ -8,40 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <script>
-      (function () {
-        if (window.parent === window) return;
-        function zohoOrigin(value) {
-          try {
-            var url = new URL(value);
-            var host = url.hostname;
-            if (/(^|\.)zoho\.(com|eu|in|jp|ca|sa)$/.test(host) || host.endsWith(".zoho.com.au")) return url.origin;
-          } catch (error) {}
-          return "";
-        }
-        var origin = "";
-        var ancestors = window.location.ancestorOrigins;
-        if (ancestors) {
-          for (var i = 0; i < ancestors.length; i++) {
-            origin = zohoOrigin(ancestors[i]);
-            if (origin) break;
-          }
-        }
-        if (!origin) origin = zohoOrigin(document.referrer) || "https://crm.zoho.com";
-        var params = new URLSearchParams(window.location.search);
-        var changed = false;
-        if (!params.get("serviceOrigin")) {
-          params.set("serviceOrigin", origin);
-          changed = true;
-        }
-        if (!params.get("frameorigin")) {
-          params.set("frameorigin", origin);
-          changed = true;
-        }
-        if (!changed) return;
-        window.location.replace(window.location.pathname + "?" + params.toString() + (window.location.hash || ""));
-      })();
-    </script>
+    <script src="./zoho-frame.js"></script>
     <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>
   </head>
   <body>

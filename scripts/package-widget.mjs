@@ -23,6 +23,9 @@ async function addFile(zipPath, diskPath) {
 }
 
 await addFile("app/favicon.svg", path.join(root, "public", "favicon.svg"));
+if (widgetHtml.includes("zoho-frame.js")) {
+  await addFile("app/zoho-frame.js", path.join(dist, "zoho-frame.js"));
+}
 await addFile(`app/assets/widget-${version}.js`, path.join(dist, "assets", `widget-${version}.js`));
 await addFile(`app/assets/styles-${version}.css`, path.join(dist, "assets", `styles-${version}.css`));
 
