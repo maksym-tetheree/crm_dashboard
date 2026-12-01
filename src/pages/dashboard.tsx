@@ -395,10 +395,7 @@ export default function Dashboard() {
         return;
       }
       if (!result.updated) {
-        toast({
-          title: 'Zoho export started',
-          description: 'The button is ready again. The numbers update when the pull finishes.',
-        });
+        setRefreshError("The sync did not finish, so the last synced time was left unchanged.");
         return;
       }
       await queryClient.invalidateQueries({ queryKey: getGetDashboardSummaryQueryKey() });

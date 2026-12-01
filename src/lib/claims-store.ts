@@ -708,9 +708,11 @@ function delay(ms: number): Promise<void> {
 async function liveSyncAvailable(): Promise<boolean> {
   if (crmProxyEnabled()) return true;
   if (window.self === window.top) return false;
-  const probe = probeCrmConnection();
-  const timeout = new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 3_000));
-  return Promise.race([probe, timeout]);
+  try {
+    return await probeCrmConnection();
+  } catch {
+    return false;
+  }
 }
 
 interface WorkflowRun {
@@ -766,27 +768,6 @@ async function waitForNewerSummary(previousFetchedAt: number, timeoutMs: number)
   return false;
 }
 
-let summaryWatch = 0;
-
-function watchForPublishedUpdate(previousFetchedAt: number): void {
-  if (summaryWatch) window.clearInterval(summaryWatch);
-  const deadline = Date.now() + 8 * 60 * 1000;
-  summaryWatch = window.setInterval(() => {
-    if (Date.now() > deadline) {
-      window.clearInterval(summaryWatch);
-      summaryWatch = 0;
-      return;
-    }
-    void fetchPublishedSummary().then(async (loaded) => {
-      if (!loaded || fetchedAt <= previousFetchedAt) return;
-      window.clearInterval(summaryWatch);
-      summaryWatch = 0;
-      await loadPublishedLists(true);
-      window.dispatchEvent(new CustomEvent("crm-dashboard-synced"));
-    });
-  }, 10_000);
-}
-
 async function requestPublishedExport(): Promise<boolean> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 10_000);
@@ -821,15 +802,14 @@ async function syncFromPublishedFiles(previousFetchedAt: number): Promise<boolea
   const immediate = await requestPublishedExport();
   historyProgress = "Pulling open claims from Zoho…";
   if (immediate) await waitForExportRun(dispatchToken(), startedAt);
-  const fresh = await waitForNewerSummary(previousFetchedAt, immediate ? 45_000 : 25_000);
+  const fresh = await waitForNewerSummary(previousFetchedAt, immediate ? 90_000 : 4 * 60 * 1000);
   if (!fresh) {
-    watchForPublishedUpdate(previousFetchedAt);
-    return false;
+    throw new Error("The Zoho export did not finish, so the last synced time was left unchanged.");
   }
   historyProgress = "Loading the new claims…";
   const loaded = await loadPublishedLists(true);
   if (!loaded) throw new Error("The claims list could not be loaded.");
-  return true;
+  return fetchedAt > previousFetchedAt;
 }
 
 export async function refreshFromZoho(): Promise<{ message: string; started: boolean; updated: boolean }> {
@@ -845,7 +825,7 @@ export async function refreshFromZoho(): Promise<{ message: string; started: boo
         await Promise.race([
           fetchAndPublish(),
           new Promise<void>((_, reject) => {
-            timer = window.setTimeout(() => reject(new Error("Zoho took too long to return the claims.")), 45_000);
+            timer = window.setTimeout(() => reject(new Error("Zoho took too long to return the claims.")), 90_000);
           }),
         ]);
       } catch {

@@ -127,8 +127,9 @@ export default function Contacts() {
       }
       if (!result.updated) {
         toast({
-          title: 'Zoho export started',
-          description: 'The button is ready again. The list updates when the pull finishes.',
+          title: 'Refresh failed',
+          description: 'The sync did not finish, so the last synced time was left unchanged.',
+          variant: 'destructive',
         });
         return;
       }
