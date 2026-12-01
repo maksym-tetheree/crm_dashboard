@@ -322,7 +322,13 @@ export default function Dashboard() {
   // real numbers immediately instead of zeros while the server cache warms.
   const SESSION_KEY = `dashboard_summary_${accountable ?? '_all'}`;
   const cachedSummary = (() => {
-    try { return JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null'); } catch { return null; }
+    try {
+      const saved = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null');
+      if (!saved || typeof saved !== 'object') return null;
+      return { ...saved, error: null };
+    } catch {
+      return null;
+    }
   })();
 
   const { data: summary, isLoading: summaryLoading } = useGetDashboardSummary(
@@ -341,7 +347,7 @@ export default function Dashboard() {
   // Save to sessionStorage whenever we get a fully-ready response
   useEffect(() => {
     if (summary?.cacheReady === true) {
-      try { localStorage.setItem(SESSION_KEY, JSON.stringify(summary)); } catch { /* ignore */ }
+      try { localStorage.setItem(SESSION_KEY, JSON.stringify({ ...summary, error: null })); } catch { /* ignore */ }
     }
   }, [summary, SESSION_KEY]);
   const { data: monthlyGoal, isLoading: goalLoading } = useGetDashboardMonthlyGoal(
