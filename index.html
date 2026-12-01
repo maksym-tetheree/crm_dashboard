@@ -11,6 +11,8 @@
     <script>
       (function () {
         if (window.parent === window) return;
+        var params = new URLSearchParams(window.location.search);
+        if (params.get("serviceOrigin")) return;
         function zohoOrigin(value) {
           try {
             var url = new URL(value);
@@ -19,21 +21,17 @@
           } catch (error) {}
           return "";
         }
-        var parentOrigin = "";
+        var origin = "";
         var ancestors = window.location.ancestorOrigins;
         if (ancestors) {
           for (var i = 0; i < ancestors.length; i++) {
-            parentOrigin = zohoOrigin(ancestors[i]);
-            if (parentOrigin) break;
+            origin = zohoOrigin(ancestors[i]);
+            if (origin) break;
           }
         }
-        if (!parentOrigin) parentOrigin = zohoOrigin(document.referrer) || "https://crm.zoho.com";
-        var params = new URLSearchParams(window.location.search);
+        if (!origin) origin = zohoOrigin(document.referrer) || "https://crm.zoho.com";
+        params.set("serviceOrigin", origin);
         var hash = window.location.hash || "";
-        var originMatches = params.get("serviceOrigin") === parentOrigin;
-        var hashIsSafe = !hash || window.location.search.indexOf("&_=") !== -1;
-        if (originMatches && hashIsSafe) return;
-        params.set("serviceOrigin", parentOrigin);
         var query = params.toString() + (hash ? "&_=" : "");
         window.location.replace(window.location.pathname + "?" + query + hash);
       })();

@@ -30,6 +30,25 @@ const CRM_PROXY = String(import.meta.env.VITE_CRM_PROXY ?? "").replace(/\/$/, ""
 
 let boot: Promise<void> | null = null;
 let parentReady = false;
+let watchingParent = false;
+
+function watchParentFrame() {
+  if (watchingParent || window.self === window.top) return;
+  watchingParent = true;
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    let payload: unknown = event.data;
+    if (typeof payload === "string") {
+      try {
+        payload = JSON.parse(payload);
+      } catch {
+        return;
+      }
+    }
+    const eventName = payload && typeof payload === "object" && "eventName" in payload ? String((payload as { eventName?: unknown }).eventName) : "";
+    if (eventName === "SET_CONTEXT") parentReady = true;
+  });
+}
 
 export function whenZohoReady(): Promise<void> {
   if (!boot) {
@@ -40,6 +59,7 @@ export function whenZohoReady(): Promise<void> {
         resolve();
         return;
       }
+      watchParentFrame();
       let resolved = false;
       const finish = () => {
         parentReady = true;
@@ -70,6 +90,28 @@ export function connectionAvailable(): boolean {
   if (window.self === window.top || !parentReady) return false;
   const crm = window.ZOHO?.CRM;
   return typeof crm?.CONNECTION?.invoke === "function" || typeof crm?.API?.coql === "function";
+}
+
+export async function probeCrmConnection(): Promise<boolean> {
+  await whenZohoReady();
+  if (connectionAvailable()) return true;
+  if (window.self === window.top) return false;
+  const invoke = window.ZOHO?.CRM?.CONNECTION?.invoke;
+  if (typeof invoke !== "function") return false;
+  try {
+    await invoke(CONNECTION_NAME, {
+      url: `${CRM_API_ROOT}/crm/${CRM_VERSION}/coql`,
+      method: "POST",
+      parameters: { select_query: "SELECT id FROM Deals ORDER BY id ASC LIMIT 1" },
+      param_type: 2,
+    });
+    parentReady = true;
+    return true;
+  } catch (error) {
+    if (/Parentwindow reference not found/i.test(describeError(error))) return false;
+    parentReady = true;
+    return true;
+  }
 }
 
 function userFromRow(

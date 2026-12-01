@@ -14,7 +14,7 @@ import {
 } from "@/lib/claims-logic";
 import { goalForMonth } from "@/lib/goals-store";
 import { clearResubmissionCountCache, countDealResubmissions, loadResubmissionCounts } from "@/lib/history-counts";
-import { coql, connectionAvailable, crmProxyEnabled, whenZohoReady } from "@/lib/zoho-connection";
+import { coql, connectionAvailable, crmProxyEnabled, probeCrmConnection, whenZohoReady } from "@/lib/zoho-connection";
 import { describeError, errorText } from "@/lib/zoho-response";
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
@@ -393,7 +393,9 @@ async function waitForClaimsSource(): Promise<boolean> {
   while (!canLoadClaims() && Date.now() < waitUntil) {
     await new Promise((resolve) => window.setTimeout(resolve, 250));
   }
-  return canLoadClaims();
+  if (canLoadClaims()) return true;
+  if (window.self === window.top) return false;
+  return probeCrmConnection();
 }
 
 function outsideWidgetMessage(): string {
