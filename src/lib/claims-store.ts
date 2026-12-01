@@ -140,6 +140,11 @@ interface PublishedBoard {
 
 let publishedBoard: PublishedBoard | null = null;
 
+export function summaryForAccountable(accountable?: string): DashboardSummary | null {
+  if (!publishedBoard && !(deals.length > 0 && accountNames)) return null;
+  return currentSummary(accountable);
+}
+
 function currentSummary(accountable?: string): DashboardSummary {
   if (publishedBoard && (deals.length === 0 || !accountNames)) {
     const picked = accountable ? publishedBoard.byAccountable[accountable] : publishedBoard.all;

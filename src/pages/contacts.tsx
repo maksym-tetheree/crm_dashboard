@@ -87,10 +87,9 @@ export default function Contacts() {
     aging: effectiveAging as ListDealsParams['aging'],
     resubmissions: effectiveResubmissions,
     amountBand: effectiveAmount,
-    accountable: effectiveAccountable,
-  }), [search, effectiveStage, effectiveAging, effectiveResubmissions, effectiveAmount, effectiveAccountable]);
+  }), [search, effectiveStage, effectiveAging, effectiveResubmissions, effectiveAmount]);
 
-  const { data: deals, isLoading } = useListDeals(params, {
+  const { data: loadedDeals, isLoading } = useListDeals(params, {
     query: {
       staleTime: 0,
       enabled: hasFilters && canLoadDeals,
@@ -104,6 +103,11 @@ export default function Contacts() {
     if (!canLoadDeals || !hasFilters) return;
     void queryClient.invalidateQueries({ queryKey: getListDealsQueryKey(params) });
   }, [cacheReady, canLoadDeals, hasFilters, params, queryClient]);
+
+  const deals = useMemo(() => {
+    if (!loadedDeals || !effectiveAccountable) return loadedDeals;
+    return loadedDeals.filter((deal) => deal.accountName === effectiveAccountable);
+  }, [loadedDeals, effectiveAccountable]);
 
   const handleRefresh = async () => {
     setIsRefreshing(true);

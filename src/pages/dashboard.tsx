@@ -1,5 +1,5 @@
 import { useGetDashboardSummary, useGetDashboardMonthlyGoal, useGetDashboardAccountables, getGetDashboardSummaryQueryKey } from '@/api/client';
-import { refreshFromZoho, ensureResubmissionCounts, resubmissionCountsReady, resubmissionProgress } from '@/lib/claims-store';
+import { refreshFromZoho, ensureResubmissionCounts, resubmissionCountsReady, resubmissionProgress, summaryForAccountable } from '@/lib/claims-store';
 import { describeError } from '@/lib/zoho-response';
 import { useQueryClient } from '@tanstack/react-query';
 import { TrendingUp, RefreshCw, AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
@@ -14,7 +14,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useLocation } from 'wouter';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useZohoUser } from '@/hooks/useZohoUser';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { useToast } from '@/hooks/use-toast';
@@ -316,11 +316,9 @@ export default function Dashboard() {
     }
   }, [zohoUser, accountables, isLocked]);
 
-  const summaryParams = accountable ? { accountable } : undefined;
-
-  // Persist last good summary to localStorage so reopening the widget shows
-  // real numbers immediately instead of zeros while the server cache warms.
-  const SESSION_KEY = `dashboard_summary_${accountable ?? '_all'}`;
+  // Persist the full summary so reopening the widget shows numbers immediately.
+  // Accountable is applied in memory from that same payload.
+  const SESSION_KEY = "dashboard_summary__all";
   const cachedSummary = (() => {
     try {
       const saved = JSON.parse(localStorage.getItem(SESSION_KEY) ?? 'null');
@@ -331,25 +329,27 @@ export default function Dashboard() {
     }
   })();
 
-  const { data: summary, isLoading: summaryLoading } = useGetDashboardSummary(
-    summaryParams, {
-      query: {
-        initialData: cachedSummary ?? undefined,
-        initialDataUpdatedAt: cachedSummary ? Date.now() - 60_000 : 0,
-        refetchInterval: (query) => {
-          const data = query.state.data as { cacheReady?: boolean; refreshing?: boolean } | undefined;
-          return data?.cacheReady === false || data?.refreshing === true ? 2_000 : 5 * 60_000;
-        },
-      }
+  const { data: loadedSummary, isLoading: summaryLoading } = useGetDashboardSummary(undefined, {
+    query: {
+      initialData: cachedSummary ?? undefined,
+      initialDataUpdatedAt: cachedSummary ? Date.now() - 60_000 : 0,
+      refetchInterval: (query) => {
+        const data = query.state.data as { cacheReady?: boolean; refreshing?: boolean } | undefined;
+        return data?.cacheReady === false || data?.refreshing === true ? 2_000 : 5 * 60_000;
+      },
     }
+  });
+  const summary = useMemo(
+    () => summaryForAccountable(accountable) ?? loadedSummary,
+    [accountable, loadedSummary],
   );
 
   // Save to sessionStorage whenever we get a fully-ready response
   useEffect(() => {
-    if (summary?.cacheReady === true) {
-      try { localStorage.setItem(SESSION_KEY, JSON.stringify({ ...summary, error: null })); } catch { /* ignore */ }
+    if (loadedSummary?.cacheReady === true) {
+      try { localStorage.setItem(SESSION_KEY, JSON.stringify({ ...loadedSummary, error: null })); } catch { /* ignore */ }
     }
-  }, [summary, SESSION_KEY]);
+  }, [loadedSummary, SESSION_KEY]);
   const { data: monthlyGoal, isLoading: goalLoading } = useGetDashboardMonthlyGoal(
     { query: { refetchInterval: 5 * 60_000 } }
   );
