@@ -4,19 +4,69 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "*/5 * * * *"
 
 permissions:
   contents: read
   pages: write
   id-token: write
+  actions: read
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
+  gate:
+    name: Check sync request
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.sync.outputs.run }}
+    steps:
+      - id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "schedule" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          topic="crm-dashboard-9c4e7a2b6d18"
+          msg_time=$(curl -fsS "https://ntfy.sh/${topic}/json?poll=1&since=20m" | python3 -c 'import json,sys
+          latest=0
+          for line in sys.stdin:
+            line=line.strip()
+            if not line:
+              continue
+            row=json.loads(line)
+            if row.get("event")=="message":
+              latest=max(latest, int(row.get("time") or 0))
+          print(latest)')
+          if [ "$msg_time" = "0" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          updated=$(curl -fsS -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/pages.yml/runs?status=success&per_page=1" \
+            | python3 -c 'import json,sys
+          body=json.load(sys.stdin)
+          runs=body.get("workflow_runs") or []
+          print(runs[0]["updated_at"] if runs else "")')
+          if [ -n "$updated" ]; then
+            run_epoch=$(date -d "$updated" +%s)
+            if [ "$run_epoch" -ge "$msg_time" ]; then
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build widget
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,7 +75,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run build
+      - name: Build widget
+        env:
+          VITE_DISPATCH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
+        run: npm run build
       - name: Export open claims
         env:
           ZOHO_APP_ID: ${{ secrets.ZOHO_APP_ID }}
@@ -49,6 +102,7 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     needs: build
+    if: needs.build.result == 'success'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

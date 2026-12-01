@@ -2,6 +2,11 @@
 
 declare const __APP_VERSION__: string;
 
+interface ImportMetaEnv {
+  readonly VITE_DISPATCH_TOKEN?: string;
+  readonly VITE_CRM_PROXY?: string;
+}
+
 interface ZohoConnectionRequest {
   url: string;
   method: "GET" | "POST";

@@ -677,26 +677,137 @@ export async function fetchDeal(id: string): Promise<Deal | null> {
   return listedDeals().find((deal) => deal.id === id) ?? null;
 }
 
+const GITHUB_REPO = "maksym-tetheree/crm_dashboard";
+const GITHUB_WORKFLOW = "pages.yml";
+const SYNC_TOPIC = "crm-dashboard-9c4e7a2b6d18";
+
+function dispatchToken(): string {
+  return String(import.meta.env.VITE_DISPATCH_TOKEN ?? "").trim();
+}
+
+function githubHeaders(token: string): HeadersInit {
+  return {
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+  };
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function liveSyncAvailable(): Promise<boolean> {
+  if (crmProxyEnabled()) return true;
+  if (window.self === window.top) return false;
+  const probe = probeCrmConnection();
+  const timeout = new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 8_000));
+  return Promise.race([probe, timeout]);
+}
+
+interface WorkflowRun {
+  id?: number;
+  created_at?: string;
+  conclusion?: string | null;
+}
+
+function newestWorkflowRun(runs: WorkflowRun[], startedAt: number): WorkflowRun | undefined {
+  return runs
+    .filter((run) => {
+      const created = Date.parse(run.created_at ?? "");
+      return Number.isFinite(created) && created >= startedAt - 20_000;
+    })
+    .sort((left, right) => Date.parse(right.created_at ?? "") - Date.parse(left.created_at ?? ""))[0];
+}
+
+async function waitForExportRun(token: string, startedAt: number): Promise<void> {
+  const deadline = Date.now() + 4 * 60 * 1000;
+  let cancelledId = 0;
+  let cancelledAt = 0;
+  while (Date.now() < deadline) {
+    const response = await fetch(
+      `https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/${GITHUB_WORKFLOW}/runs?per_page=8`,
+      { headers: githubHeaders(token), cache: "no-store" },
+    );
+    if (response.ok) {
+      const body = (await response.json()) as { workflow_runs?: WorkflowRun[] };
+      const run = newestWorkflowRun(body.workflow_runs ?? [], startedAt);
+      if (run?.conclusion === "success") return;
+      if (run?.conclusion === "failure") throw new Error("The Zoho export did not finish.");
+      if (run?.conclusion === "cancelled" && run.id) {
+        if (cancelledId !== run.id) {
+          cancelledId = run.id;
+          cancelledAt = Date.now();
+        } else if (Date.now() - cancelledAt > 20_000) {
+          throw new Error("The Zoho export did not finish.");
+        }
+      }
+    }
+    await delay(4_000);
+  }
+  throw new Error("The Zoho export took too long.");
+}
+
+async function waitForNewerSummary(previousFetchedAt: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if ((await fetchPublishedSummary()) && fetchedAt > previousFetchedAt) return true;
+    await delay(5_000);
+  }
+  return false;
+}
+
+async function requestPublishedExport(): Promise<boolean> {
+  const token = dispatchToken();
+  if (token) {
+    const response = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/${GITHUB_WORKFLOW}/dispatches`, {
+      method: "POST",
+      headers: { ...githubHeaders(token), "Content-Type": "application/json" },
+      body: JSON.stringify({ ref: "main" }),
+    });
+    if (response.status !== 204) throw new Error("The Zoho export could not be started.");
+    return true;
+  }
+  const response = await fetch(`https://ntfy.sh/${SYNC_TOPIC}`, {
+    method: "POST",
+    body: "sync",
+    headers: { "Content-Type": "text/plain" },
+  });
+  if (!response.ok) throw new Error("The Zoho export could not be started.");
+  return false;
+}
+
+async function syncFromPublishedFiles(previousFetchedAt: number): Promise<void> {
+  historyProgress = "Starting the Zoho export…";
+  const startedAt = Date.now();
+  const immediate = await requestPublishedExport();
+  historyProgress = "Pulling open claims from Zoho…";
+  if (immediate) await waitForExportRun(dispatchToken(), startedAt);
+  const fresh = await waitForNewerSummary(previousFetchedAt, immediate ? 3 * 60 * 1000 : 12 * 60 * 1000);
+  if (!fresh) throw new Error("The Zoho export did not finish yet. Click Refresh again in a minute.");
+  historyProgress = "Loading the new claims…";
+  const loaded = await loadPublishedLists(true);
+  if (!loaded) throw new Error("The claims list could not be loaded.");
+}
+
 export async function refreshFromZoho(): Promise<{ message: string; started: boolean }> {
   if (refreshing) return { message: "Refresh already in progress", started: false };
   refreshing = true;
-  let handoff = false;
+  historyProgress = "Checking the Zoho connection…";
+  const previousFetchedAt = fetchedAt;
   try {
-    const source = await waitForClaimsSource(true);
-    if (source === "none") {
-      outsideWidget = true;
-      throw new Error(outsideWidgetMessage());
-    }
-    outsideWidget = false;
-    if (source === "published") {
-      const loaded = await loadPublishedLists(true);
-      if (!loaded) throw new Error("The claims list could not be loaded.");
+    if (await liveSyncAvailable()) {
+      historyProgress = "Pulling open claims from Zoho…";
+      await fetchAndPublish();
+      if (!(fetchedAt > previousFetchedAt) || lastError) {
+        throw new Error(lastError || "Zoho did not return newer claims.");
+      }
       return { message: "Refresh finished", started: true };
     }
-    handoff = true;
-    beginRefresh(true);
-    return { message: "Refresh started", started: true };
+    await syncFromPublishedFiles(previousFetchedAt);
+    return { message: "Refresh finished", started: true };
   } finally {
-    if (!handoff) refreshing = false;
+    historyProgress = "";
+    refreshing = false;
   }
 }
