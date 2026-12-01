@@ -392,8 +392,8 @@ async function fetchAndPublish(): Promise<void> {
   });
 }
 
-function beginRefresh(): boolean {
-  if (refreshing) return false;
+function beginRefresh(owned = false): boolean {
+  if (refreshing && !owned) return false;
   refreshing = true;
   void fetchAndPublish()
     .catch((error: unknown) => {
@@ -677,23 +677,26 @@ export async function fetchDeal(id: string): Promise<Deal | null> {
   return listedDeals().find((deal) => deal.id === id) ?? null;
 }
 
-export async function refreshFromZoho(): Promise<{ message: string }> {
-  const source = await waitForClaimsSource(true);
-  if (source === "none") {
-    outsideWidget = true;
-    throw new Error(outsideWidgetMessage());
+export async function refreshFromZoho(): Promise<{ message: string; started: boolean }> {
+  if (refreshing) return { message: "Refresh already in progress", started: false };
+  refreshing = true;
+  let handoff = false;
+  try {
+    const source = await waitForClaimsSource(true);
+    if (source === "none") {
+      outsideWidget = true;
+      throw new Error(outsideWidgetMessage());
+    }
+    outsideWidget = false;
+    if (source === "published") {
+      const loaded = await loadPublishedLists(true);
+      if (!loaded) throw new Error("The claims list could not be loaded.");
+      return { message: "Refresh finished", started: true };
+    }
+    handoff = true;
+    beginRefresh(true);
+    return { message: "Refresh started", started: true };
+  } finally {
+    if (!handoff) refreshing = false;
   }
-  outsideWidget = false;
-  if (source === "published") {
-    deals = [];
-    accountNames = null;
-    accountCompanies = null;
-    carrierNames = null;
-    publishedLoadedAt = 0;
-    publishedDeals = null;
-    void loadPublishedLists(true);
-    return { message: "Refresh started" };
-  }
-  const started = beginRefresh();
-  return { message: started ? "Refresh started" : "Refresh already in progress" };
 }

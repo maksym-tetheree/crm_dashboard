@@ -368,19 +368,25 @@ export default function Dashboard() {
   }, [refreshBusy]);
 
   const handleRefresh = async () => {
+    if (refreshBusy) return;
     setIsRefreshing(true);
     setRefreshError(null);
+    let owns = true;
     try {
       const result = await refreshFromZoho();
+      if (!result.started) {
+        owns = false;
+        return;
+      }
       await queryClient.invalidateQueries({ queryKey: getGetDashboardSummaryQueryKey() });
       toast({
-        title: result.message === 'Refresh already in progress' ? 'Sync already in progress' : 'Refresh started',
-        description: 'The dashboard will update automatically when Zoho finishes syncing.',
+        title: 'Sync complete',
+        description: 'The dashboard is showing the latest claims.',
       });
     } catch (e) {
       setRefreshError(describeError(e));
     } finally {
-      setIsRefreshing(false);
+      if (owns) setIsRefreshing(false);
     }
   };
 

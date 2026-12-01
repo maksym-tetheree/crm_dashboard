@@ -104,12 +104,18 @@ export default function Contacts() {
   }, [loadedDeals, search, effectiveStage, effectiveAging, effectiveResubmissions, effectiveAmount, effectiveAccountable]);
 
   const handleRefresh = async () => {
+    if (isRefreshing) return;
     setIsRefreshing(true);
+    let owns = true;
     try {
-      await refreshFromZoho();
+      const result = await refreshFromZoho();
+      if (!result.started) {
+        owns = false;
+        return;
+      }
       await queryClient.invalidateQueries({ queryKey: getGetDashboardSummaryQueryKey() });
       await queryClient.invalidateQueries({ queryKey: getListDealsQueryKey(ALL_CLAIMS) });
-      toast({ title: 'Refresh started', description: 'Zoho data will update automatically when the sync completes.' });
+      toast({ title: 'Sync complete', description: 'The claims list is showing the latest claims.' });
     } catch (error) {
       toast({
         title: 'Refresh failed',
@@ -117,7 +123,7 @@ export default function Contacts() {
         variant: 'destructive',
       });
     } finally {
-      setIsRefreshing(false);
+      if (owns) setIsRefreshing(false);
     }
   };
 
@@ -176,7 +182,7 @@ export default function Contacts() {
             data-testid="button-refresh-deals"
           >
             <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
-            Refresh from Zoho
+            {isRefreshing ? 'Syncing from Zoho…' : 'Refresh from Zoho'}
           </Button>
         </div>
       </div>
