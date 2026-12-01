@@ -1,6 +1,6 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { historyCursor, isTestDeal, resubmittedHistoryQuery, tallyClaimNumberHistory } from "../src/lib/claims-logic.ts";
+import { accountableNames, buildSummary, historyCursor, isTestDeal, resubmittedHistoryQuery, tallyClaimNumberHistory } from "../src/lib/claims-logic.ts";
 
 const clientId = process.env.ZOHO_APP_ID || process.env.ZOHO_CLIENT_ID || "";
 const clientSecret = process.env.ZOHO_APP_KEY || process.env.ZOHO_CLIENT_SECRET || "";
@@ -11,6 +11,13 @@ const outputPath = path.resolve(process.argv[2] || "snapshot.json");
 const fields =
   "Deal_Name, Claim_Stage, claim_date, Amount, claim_total_open_amount_in_usd, Account_Name, claim_status_definition, Modified_Time, Created_Time, Owner, Follow_Up_Date, Parent_Client, Carrier";
 const stages = ["Unsent", "Sent", "Acknowledged", "Approved", "Pending Close", "Declined", "Resubmitted"];
+
+if (process.argv[2] === "--summary-only") {
+  const snapshotFile = path.resolve(process.argv[3] || "site/app/snapshot.json");
+  const saved = JSON.parse(await readFile(snapshotFile, "utf8"));
+  await writeClaimsBoard(saved.deals, saved.accountNames, saved.accountCompanies, saved.fetchedAt, snapshotFile);
+  process.exit(0);
+}
 
 if (!clientId || !clientSecret || !refreshToken) {
   console.error("Zoho credentials are missing");
@@ -211,6 +218,52 @@ const snapshot = {
   carrierNames: carriers,
   fetchedAt: Date.now(),
 };
+function claimsBoard(deals, owners, companies, fetchedAt) {
+  const ownerMap = new Map(owners);
+  const companyMap = new Map(companies);
+  const options = {
+    accountNames: ownerMap,
+    accountCompanies: companyMap,
+    lastSyncedAt: new Date(fetchedAt).toISOString(),
+    cacheReady: true,
+    refreshing: false,
+    error: null,
+    now: fetchedAt,
+  };
+  const names = accountableNames(deals, ownerMap);
+  const byAccountable = {};
+  for (const name of names) byAccountable[name] = buildSummary(deals, { ...options, accountable: name });
+  const start = new Date(fetchedAt);
+  const startOfMonth = new Date(start.getFullYear(), start.getMonth(), 1);
+  let count = 0;
+  let amount = 0;
+  for (const deal of deals) {
+    if (isTestDeal(deal, ownerMap, companyMap)) continue;
+    if ((deal.Claim_Stage ?? deal.Stage) !== "Approved" || !deal.Modified_Time) continue;
+    if (new Date(deal.Modified_Time) < startOfMonth) continue;
+    count += 1;
+    amount += Number(deal.Amount) || 0;
+  }
+  return {
+    version: 1,
+    fetchedAt,
+    accountables: names,
+    all: buildSummary(deals, options),
+    byAccountable,
+    approvedThisMonth: { count, amount },
+  };
+}
+
+async function writeClaimsBoard(deals, owners, companies, fetchedAt, snapshotFile) {
+  const board = claimsBoard(deals, owners, companies, fetchedAt);
+  const summaryPath = path.join(path.dirname(snapshotFile), "summary.json");
+  const body = JSON.stringify(board);
+  await mkdir(path.dirname(summaryPath), { recursive: true });
+  await writeFile(summaryPath, body);
+  console.log(`summary bytes=${Buffer.byteLength(body)} accountables=${board.accountables.length} path=${summaryPath}`);
+}
+
 await mkdir(path.dirname(outputPath), { recursive: true });
 await writeFile(outputPath, JSON.stringify(snapshot));
 console.log(`wrote bytes=${Buffer.byteLength(JSON.stringify(snapshot))} path=${outputPath}`);
+await writeClaimsBoard(deals, accounts.owners, accounts.companies, snapshot.fetchedAt, outputPath);

@@ -129,7 +129,24 @@ function cacheReady(): boolean {
   return fetchedAt > 0 && accountNames !== null && accountCompanies !== null && carrierNames !== null && (deals.length > 0 || !lastError);
 }
 
+interface PublishedBoard {
+  version: 1;
+  fetchedAt: number;
+  accountables: string[];
+  all: DashboardSummary;
+  byAccountable: Record<string, DashboardSummary>;
+  approvedThisMonth: { count: number; amount: number };
+}
+
+let publishedBoard: PublishedBoard | null = null;
+
 function currentSummary(accountable?: string): DashboardSummary {
+  if (publishedBoard && (deals.length === 0 || !accountNames)) {
+    const picked = accountable ? publishedBoard.byAccountable[accountable] : publishedBoard.all;
+    if (picked) {
+      return { ...picked, cacheReady: true, refreshing, error: null };
+    }
+  }
   return buildSummary(visibleDeals(), {
     accountable,
     accountNames,
@@ -392,21 +409,20 @@ type ClaimsSource = "live" | "published" | "none";
 let publishedLoadedAt = 0;
 let publishedFlight: Promise<boolean> | null = null;
 
-function publishedSnapshotUrl(): string {
-  const url = new URL("./snapshot.json", window.location.href);
+function publishedFileUrl(fileName: string): string {
+  const url = new URL(`./${fileName}`, window.location.href);
   url.searchParams.set("t", String(Date.now()));
   return url.toString();
 }
 
 async function fetchPublishedSnapshot(): Promise<boolean> {
   try {
-    const response = await fetch(publishedSnapshotUrl(), { cache: "no-store" });
+    const response = await fetch(publishedFileUrl("snapshot.json"), { cache: "no-store" });
     if (!response.ok) return false;
     const snapshot = (await response.json()) as Snapshot;
     if (snapshot.version !== 1 || !Array.isArray(snapshot.deals) || snapshot.fetchedAt <= 0) return false;
     if (!Array.isArray(snapshot.accountNames) || !Array.isArray(snapshot.accountCompanies) || !Array.isArray(snapshot.carrierNames)) return false;
     publish(snapshot.deals, new Map(snapshot.accountNames), new Map(snapshot.accountCompanies), new Map(snapshot.carrierNames), snapshot.fetchedAt);
-    await persistSnapshot(snapshot);
     publishedLoadedAt = Date.now();
     return true;
   } catch {
@@ -429,7 +445,49 @@ async function loadPublishedSnapshot(force: boolean): Promise<boolean> {
   }
 }
 
+let summaryLoadedAt = 0;
+let summaryFlight: Promise<boolean> | null = null;
+
+function isPublishedBoard(value: unknown): value is PublishedBoard {
+  if (!value || typeof value !== "object") return false;
+  const board = value as PublishedBoard;
+  return board.version === 1 && board.fetchedAt > 0 && Array.isArray(board.accountables) && Boolean(board.all) && Boolean(board.byAccountable) && Boolean(board.approvedThisMonth);
+}
+
+async function fetchPublishedSummary(): Promise<boolean> {
+  try {
+    const response = await fetch(publishedFileUrl("summary.json"), { cache: "no-store" });
+    if (!response.ok) return false;
+    const board = (await response.json()) as unknown;
+    if (!isPublishedBoard(board)) return false;
+    publishedBoard = board;
+    fetchedAt = board.fetchedAt;
+    lastError = null;
+    historyLoaded = true;
+    summaryLoadedAt = Date.now();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function loadPublishedSummary(force: boolean): Promise<boolean> {
+  if (!force && summaryLoadedAt > 0 && Date.now() - summaryLoadedAt < CACHE_TTL_MS) return true;
+  if (summaryFlight) {
+    const ready = await summaryFlight;
+    if (!force || Date.now() - summaryLoadedAt < 5_000) return ready;
+  }
+  const flight = fetchPublishedSummary();
+  summaryFlight = flight;
+  try {
+    return await flight;
+  } finally {
+    if (summaryFlight === flight) summaryFlight = null;
+  }
+}
+
 async function waitForClaimsSource(reloadPublished = false): Promise<ClaimsSource> {
+  if (await loadPublishedSummary(reloadPublished)) return "published";
   await whenZohoReady();
   const waitUntil = Date.now() + (window.self === window.top ? 0 : 20_000);
   while (!canLoadClaims() && Date.now() < waitUntil) {
@@ -455,7 +513,21 @@ function ensureFresh(): void {
   beginRefresh();
 }
 
-const restored = restoreSnapshot();
+function discardStoredDeals(): void {
+  void openDatabase()
+    .then(async (db) => {
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(STORE, "readwrite");
+        tx.objectStore(STORE).delete(SNAPSHOT_KEY);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+      db.close();
+    })
+    .catch(() => undefined);
+}
+
+discardStoredDeals();
 
 async function openClaimsSource(reloadPublished = false): Promise<ClaimsSource> {
   const source = await waitForClaimsSource(reloadPublished);
@@ -469,11 +541,26 @@ async function openClaimsSource(reloadPublished = false): Promise<ClaimsSource> 
   return source;
 }
 
-void restored.then(() => openClaimsSource());
+let sourceFlight: Promise<ClaimsSource> | null = null;
+
+function startSource(): Promise<ClaimsSource> {
+  if (sourceFlight) return sourceFlight;
+  sourceFlight = openClaimsSource().finally(() => {
+    sourceFlight = null;
+  });
+  return sourceFlight;
+}
+
+void startSource();
 
 async function prepare(): Promise<void> {
-  await restored;
-  await openClaimsSource();
+  await startSource();
+}
+
+async function ensureDeals(): Promise<void> {
+  if (deals.length > 0 && accountNames && accountCompanies && carrierNames) return;
+  const loaded = await loadPublishedSnapshot(false);
+  if (!loaded) throw new Error("The claims list could not be loaded.");
 }
 
 export async function fetchDashboardSummary(accountable?: string): Promise<DashboardSummary> {
@@ -483,6 +570,7 @@ export async function fetchDashboardSummary(accountable?: string): Promise<Dashb
 
 export async function fetchAccountables(): Promise<string[]> {
   await prepare();
+  if (publishedBoard && deals.length === 0) return publishedBoard.accountables;
   return accountableNames(visibleDeals(), accountNames);
 }
 
@@ -490,31 +578,56 @@ export async function fetchMonthlyGoal(): Promise<MonthlyGoalProgress> {
   await prepare();
   const now = new Date();
   const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-  return monthlyGoalProgress(visibleDeals(), goalForMonth(month), now);
+  const goal = goalForMonth(month);
+  if (publishedBoard && deals.length === 0) {
+    const targetCount = goal?.targetCount ?? 0;
+    const targetAmount = goal?.targetAmount ?? 0;
+    const actualCount = publishedBoard.approvedThisMonth.count;
+    const actualAmount = publishedBoard.approvedThisMonth.amount;
+    return {
+      month,
+      targetCount,
+      targetAmount,
+      actualCount,
+      actualAmount,
+      percentCount: targetCount > 0 ? Math.round((actualCount / targetCount) * 100) : 0,
+      percentAmount: targetAmount > 0 ? Math.round((actualAmount / targetAmount) * 100) : 0,
+      goal,
+    };
+  }
+  return monthlyGoalProgress(visibleDeals(), goal, now);
 }
 
 export async function fetchDeals(params: ListDealsParams): Promise<Deal[]> {
   await prepare();
+  await ensureDeals();
   const enriched = visibleDeals().map((deal) => enrichDeal(deal, accountNames, accountCompanies, carrierNames));
   return filterDeals(enriched, params);
 }
 
 export async function fetchDeal(id: string): Promise<Deal | null> {
   await prepare();
+  await ensureDeals();
   const raw = visibleDeals().find((deal) => deal.id === id);
   if (!raw) return null;
   return enrichDeal(raw, accountNames, accountCompanies, carrierNames);
 }
 
 export async function refreshFromZoho(): Promise<{ message: string }> {
-  await restored;
   const source = await waitForClaimsSource(true);
   if (source === "none") {
     outsideWidget = true;
     throw new Error(outsideWidgetMessage());
   }
   outsideWidget = false;
-  if (source === "published") return { message: "Refresh started" };
+  if (source === "published") {
+    deals = [];
+    accountNames = null;
+    accountCompanies = null;
+    carrierNames = null;
+    publishedLoadedAt = 0;
+    return { message: "Refresh started" };
+  }
   const started = beginRefresh();
   return { message: started ? "Refresh started" : "Refresh already in progress" };
 }
