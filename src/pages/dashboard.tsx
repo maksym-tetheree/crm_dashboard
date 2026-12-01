@@ -2,6 +2,7 @@ import { useGetDashboardSummary, useGetDashboardMonthlyGoal, useGetDashboardAcco
 import { refreshFromZoho, ensureResubmissionCounts, resubmissionCountsReady, resubmissionProgress, summaryForAccountable } from '@/lib/claims-store';
 import { describeError } from '@/lib/zoho-response';
 import { useQueryClient } from '@tanstack/react-query';
+import { flushSync } from 'react-dom';
 import { TrendingUp, RefreshCw, AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
 import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -369,8 +370,11 @@ export default function Dashboard() {
 
   const handleRefresh = async () => {
     if (refreshBusy) return;
-    setIsRefreshing(true);
-    setRefreshError(null);
+    flushSync(() => {
+      setIsRefreshing(true);
+      setRefreshError(null);
+    });
+    await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
     let owns = true;
     try {
       const result = await refreshFromZoho();

@@ -5,6 +5,7 @@ import type { ListDealsParams } from '@/api/client';
 import { refreshFromZoho } from '@/lib/claims-store';
 import { dealCanvasUrl } from '@/lib/zoho-connection';
 import { useQueryClient } from '@tanstack/react-query';
+import { flushSync } from 'react-dom';
 import { Search, Eye, RefreshCw, ArrowLeft, FileSpreadsheet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -105,7 +106,8 @@ export default function Contacts() {
 
   const handleRefresh = async () => {
     if (isRefreshing) return;
-    setIsRefreshing(true);
+    flushSync(() => setIsRefreshing(true));
+    await new Promise((resolve) => window.requestAnimationFrame(() => resolve(undefined)));
     let owns = true;
     try {
       const result = await refreshFromZoho();
