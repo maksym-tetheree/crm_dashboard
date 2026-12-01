@@ -26,6 +26,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Export open claims
+        env:
+          ZOHO_APP_ID: ${{ secrets.ZOHO_APP_ID }}
+          ZOHO_APP_KEY: ${{ secrets.ZOHO_APP_KEY }}
+          ZOHO_APP_GRANT: ${{ secrets.ZOHO_APP_GRANT }}
+          ZOHO_ACCOUNTS_URL: https://accounts.zoho.com
+          ZOHO_API_URL: https://www.zohoapis.com
+        run: node --experimental-strip-types scripts/export-snapshot.mjs site/app/snapshot.json
       - name: Assemble hosted files
         run: |
           mkdir -p site/app/assets

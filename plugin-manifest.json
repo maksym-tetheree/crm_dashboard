@@ -12,7 +12,8 @@
     "https://www.zohoapis.in",
     "https://www.zohoapis.com.au",
     "https://www.zohoapis.jp",
-    "https://www.zohoapis.ca"
+    "https://www.zohoapis.ca",
+    "https://maksym-tetheree.github.io"
   ],
   "cspDomains": {
     "connect-src": [
@@ -23,7 +24,8 @@
       "https://www.zohoapis.in",
       "https://www.zohoapis.com.au",
       "https://www.zohoapis.jp",
-      "https://www.zohoapis.ca"
+      "https://www.zohoapis.ca",
+      "https://maksym-tetheree.github.io"
     ],
     "script-src": [
       "https://live.zwidgets.com",

@@ -387,15 +387,58 @@ function canLoadClaims(): boolean {
   return connectionAvailable() || crmProxyEnabled();
 }
 
-async function waitForClaimsSource(): Promise<boolean> {
+type ClaimsSource = "live" | "published" | "none";
+
+let publishedLoadedAt = 0;
+let publishedFlight: Promise<boolean> | null = null;
+
+function publishedSnapshotUrl(): string {
+  const url = new URL("./snapshot.json", window.location.href);
+  url.searchParams.set("t", String(Date.now()));
+  return url.toString();
+}
+
+async function fetchPublishedSnapshot(): Promise<boolean> {
+  try {
+    const response = await fetch(publishedSnapshotUrl(), { cache: "no-store" });
+    if (!response.ok) return false;
+    const snapshot = (await response.json()) as Snapshot;
+    if (snapshot.version !== 1 || !Array.isArray(snapshot.deals) || snapshot.fetchedAt <= 0) return false;
+    if (!Array.isArray(snapshot.accountNames) || !Array.isArray(snapshot.accountCompanies) || !Array.isArray(snapshot.carrierNames)) return false;
+    publish(snapshot.deals, new Map(snapshot.accountNames), new Map(snapshot.accountCompanies), new Map(snapshot.carrierNames), snapshot.fetchedAt);
+    await persistSnapshot(snapshot);
+    publishedLoadedAt = Date.now();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function loadPublishedSnapshot(force: boolean): Promise<boolean> {
+  if (!force && publishedLoadedAt > 0 && Date.now() - publishedLoadedAt < CACHE_TTL_MS) return true;
+  if (publishedFlight) {
+    const ready = await publishedFlight;
+    if (!force || Date.now() - publishedLoadedAt < 5_000) return ready;
+  }
+  const flight = fetchPublishedSnapshot();
+  publishedFlight = flight;
+  try {
+    return await flight;
+  } finally {
+    if (publishedFlight === flight) publishedFlight = null;
+  }
+}
+
+async function waitForClaimsSource(reloadPublished = false): Promise<ClaimsSource> {
   await whenZohoReady();
   const waitUntil = Date.now() + (window.self === window.top ? 0 : 20_000);
   while (!canLoadClaims() && Date.now() < waitUntil) {
     await new Promise((resolve) => window.setTimeout(resolve, 250));
   }
-  if (canLoadClaims()) return true;
-  if (window.self === window.top) return false;
-  return probeCrmConnection();
+  if (canLoadClaims()) return "live";
+  if (window.self !== window.top && (await probeCrmConnection())) return "live";
+  if (await loadPublishedSnapshot(reloadPublished)) return "published";
+  return "none";
 }
 
 function outsideWidgetMessage(): string {
@@ -414,25 +457,23 @@ function ensureFresh(): void {
 
 const restored = restoreSnapshot();
 
-void restored.then(async () => {
-  if (!(await waitForClaimsSource())) {
+async function openClaimsSource(reloadPublished = false): Promise<ClaimsSource> {
+  const source = await waitForClaimsSource(reloadPublished);
+  if (source === "none") {
     outsideWidget = true;
     if (fetchedAt === 0) lastError = outsideWidgetMessage();
-    return;
+    return source;
   }
   outsideWidget = false;
-  ensureFresh();
-});
+  if (source === "live") ensureFresh();
+  return source;
+}
+
+void restored.then(() => openClaimsSource());
 
 async function prepare(): Promise<void> {
   await restored;
-  if (!(await waitForClaimsSource())) {
-    outsideWidget = true;
-    if (fetchedAt === 0) lastError = outsideWidgetMessage();
-    return;
-  }
-  outsideWidget = false;
-  ensureFresh();
+  await openClaimsSource();
 }
 
 export async function fetchDashboardSummary(accountable?: string): Promise<DashboardSummary> {
@@ -467,10 +508,13 @@ export async function fetchDeal(id: string): Promise<Deal | null> {
 
 export async function refreshFromZoho(): Promise<{ message: string }> {
   await restored;
-  if (!(await waitForClaimsSource())) {
+  const source = await waitForClaimsSource(true);
+  if (source === "none") {
+    outsideWidget = true;
     throw new Error(outsideWidgetMessage());
   }
   outsideWidget = false;
+  if (source === "published") return { message: "Refresh started" };
   const started = beginRefresh();
   return { message: started ? "Refresh started" : "Refresh already in progress" };
 }

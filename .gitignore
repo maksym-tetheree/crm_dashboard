@@ -3,5 +3,7 @@ dist
 _extract
 .cursor
 .env
+site/
+snapshot.json
 *.zip
 !release/CRM-Dashboard-1.6.0.zip
