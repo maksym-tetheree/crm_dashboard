@@ -40,11 +40,11 @@ export function whenZohoReady(): Promise<void> {
         resolve();
         return;
       }
-      let settled = false;
+      let resolved = false;
       const finish = () => {
-        if (settled) return;
-        settled = true;
         parentReady = true;
+        if (resolved) return;
+        resolved = true;
         resolve();
       };
       zoho.embeddedApp.on("PageLoad", finish);
@@ -57,8 +57,9 @@ export function whenZohoReady(): Promise<void> {
         // The SDK throws when the parent frame has not answered yet.
       }
       window.setTimeout(() => {
-        if (!settled) resolve();
-        settled = true;
+        if (resolved) return;
+        resolved = true;
+        resolve();
       }, 8000);
     });
   }

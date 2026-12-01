@@ -11,16 +11,31 @@
     <script>
       (function () {
         if (window.parent === window) return;
+        function zohoOrigin(value) {
+          try {
+            var url = new URL(value);
+            var host = url.hostname;
+            if (/(^|\.)zoho\.(com|eu|in|jp|ca|sa)$/.test(host) || host.endsWith(".zoho.com.au")) return url.origin;
+          } catch (error) {}
+          return "";
+        }
+        var parentOrigin = "";
+        var ancestors = window.location.ancestorOrigins;
+        if (ancestors) {
+          for (var i = 0; i < ancestors.length; i++) {
+            parentOrigin = zohoOrigin(ancestors[i]);
+            if (parentOrigin) break;
+          }
+        }
+        if (!parentOrigin) parentOrigin = zohoOrigin(document.referrer) || "https://crm.zoho.com";
         var params = new URLSearchParams(window.location.search);
-        if (params.get("serviceOrigin")) return;
-        var origin = "https://crm.zoho.com";
-        try {
-          var referrer = document.referrer ? new URL(document.referrer) : null;
-          var host = referrer ? referrer.hostname : "";
-          if (/(^|\.)zoho\.(com|eu|in|jp|ca|sa)$/.test(host) || host.endsWith(".zoho.com.au")) origin = referrer.origin;
-        } catch (error) {}
-        params.set("serviceOrigin", origin);
-        window.location.replace(window.location.pathname + "?" + params.toString() + window.location.hash);
+        var hash = window.location.hash || "";
+        var originMatches = params.get("serviceOrigin") === parentOrigin;
+        var hashIsSafe = !hash || window.location.search.indexOf("&_=") !== -1;
+        if (originMatches && hashIsSafe) return;
+        params.set("serviceOrigin", parentOrigin);
+        var query = params.toString() + (hash ? "&_=" : "");
+        window.location.replace(window.location.pathname + "?" + query + hash);
       })();
     </script>
     <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>

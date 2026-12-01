@@ -387,6 +387,15 @@ function canLoadClaims(): boolean {
   return connectionAvailable() || crmProxyEnabled();
 }
 
+async function waitForClaimsSource(): Promise<boolean> {
+  await whenZohoReady();
+  const waitUntil = Date.now() + (window.self === window.top ? 0 : 12_000);
+  while (!canLoadClaims() && Date.now() < waitUntil) {
+    await new Promise((resolve) => window.setTimeout(resolve, 250));
+  }
+  return canLoadClaims();
+}
+
 function outsideWidgetMessage(): string {
   if (window.self !== window.top) {
     return "Zoho did not connect to this page. Open it from the web tab widget, with serviceOrigin added by Zoho.";
@@ -404,19 +413,18 @@ function ensureFresh(): void {
 const restored = restoreSnapshot();
 
 void restored.then(async () => {
-  await whenZohoReady();
-  if (!canLoadClaims()) {
+  if (!(await waitForClaimsSource())) {
     outsideWidget = true;
     if (fetchedAt === 0) lastError = outsideWidgetMessage();
     return;
   }
+  outsideWidget = false;
   ensureFresh();
 });
 
 async function prepare(): Promise<void> {
   await restored;
-  await whenZohoReady();
-  if (!canLoadClaims()) {
+  if (!(await waitForClaimsSource())) {
     outsideWidget = true;
     if (fetchedAt === 0) lastError = outsideWidgetMessage();
     return;
@@ -457,8 +465,7 @@ export async function fetchDeal(id: string): Promise<Deal | null> {
 
 export async function refreshFromZoho(): Promise<{ message: string }> {
   await restored;
-  await whenZohoReady();
-  if (!canLoadClaims()) {
+  if (!(await waitForClaimsSource())) {
     throw new Error(outsideWidgetMessage());
   }
   outsideWidget = false;
