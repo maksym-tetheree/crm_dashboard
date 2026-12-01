@@ -11,8 +11,6 @@
     <script>
       (function () {
         if (window.parent === window) return;
-        var params = new URLSearchParams(window.location.search);
-        if (params.get("serviceOrigin")) return;
         function zohoOrigin(value) {
           try {
             var url = new URL(value);
@@ -30,10 +28,18 @@
           }
         }
         if (!origin) origin = zohoOrigin(document.referrer) || "https://crm.zoho.com";
-        params.set("serviceOrigin", origin);
-        var hash = window.location.hash || "";
-        var query = params.toString() + (hash ? "&_=" : "");
-        window.location.replace(window.location.pathname + "?" + query + hash);
+        var params = new URLSearchParams(window.location.search);
+        var changed = false;
+        if (!params.get("serviceOrigin")) {
+          params.set("serviceOrigin", origin);
+          changed = true;
+        }
+        if (!params.get("frameorigin")) {
+          params.set("frameorigin", origin);
+          changed = true;
+        }
+        if (!changed) return;
+        window.location.replace(window.location.pathname + "?" + params.toString() + (window.location.hash || ""));
       })();
     </script>
     <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>

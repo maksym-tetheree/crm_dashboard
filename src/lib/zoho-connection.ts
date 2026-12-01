@@ -80,7 +80,7 @@ export function whenZohoReady(): Promise<void> {
         if (resolved) return;
         resolved = true;
         resolve();
-      }, 8000);
+      }, 20000);
     });
   }
   return boot;

@@ -389,7 +389,7 @@ function canLoadClaims(): boolean {
 
 async function waitForClaimsSource(): Promise<boolean> {
   await whenZohoReady();
-  const waitUntil = Date.now() + (window.self === window.top ? 0 : 12_000);
+  const waitUntil = Date.now() + (window.self === window.top ? 0 : 20_000);
   while (!canLoadClaims() && Date.now() < waitUntil) {
     await new Promise((resolve) => window.setTimeout(resolve, 250));
   }
