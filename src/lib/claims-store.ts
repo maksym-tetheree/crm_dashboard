@@ -470,6 +470,7 @@ async function fetchPublishedSummary(): Promise<boolean> {
     lastError = null;
     historyLoaded = true;
     summaryLoadedAt = Date.now();
+    void loadPublishedLists(false);
     return true;
   } catch {
     return false;
@@ -562,8 +563,64 @@ async function prepare(): Promise<void> {
   await startSource();
 }
 
+let publishedDeals: Deal[] | null = null;
+let listsFlight: Promise<boolean> | null = null;
+
+function textOrNull(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function dealFromListRow(row: unknown[]): Deal {
+  const bucket = textOrNull(row[10]);
+  return {
+    id: String(row[0] ?? ""),
+    dealName: String(row[1] ?? ""),
+    claimStage: textOrNull(row[2]),
+    amount: null,
+    claimTotalOpenAmountInUsd: typeof row[3] === "number" ? row[3] : null,
+    accountName: textOrNull(row[4]),
+    parentClientName: textOrNull(row[5]),
+    carrierName: textOrNull(row[6]),
+    email: textOrNull(row[12]),
+    phone: null,
+    modifiedTime: null,
+    followUpDate: textOrNull(row[8]),
+    createdTime: textOrNull(row[9]),
+    claimDate: textOrNull(row[7]),
+    ownerName: null,
+    noOfResubmissions: typeof row[11] === "number" ? row[11] : null,
+    agingDays: null,
+    agingBucket: bucket === "new" || bucket === "five_days" || bucket === "fifteen_days" || bucket === "thirty_days" ? bucket : null,
+  };
+}
+
+async function fetchPublishedLists(): Promise<boolean> {
+  try {
+    const response = await fetch(publishedFileUrl("lists.json"), { cache: "no-store" });
+    if (!response.ok) return false;
+    const body = (await response.json()) as { version?: number; rows?: unknown[] };
+    if (body.version !== 1 || !Array.isArray(body.rows)) return false;
+    publishedDeals = body.rows.filter(Array.isArray).map((row) => dealFromListRow(row));
+    return publishedDeals.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function loadPublishedLists(force: boolean): Promise<boolean> {
+  if (!force && publishedDeals && publishedDeals.length > 0) return Promise.resolve(true);
+  if (!force && listsFlight) return listsFlight;
+  const flight = fetchPublishedLists().finally(() => {
+    if (listsFlight === flight) listsFlight = null;
+  });
+  listsFlight = flight;
+  return flight;
+}
+
 async function ensureDeals(): Promise<void> {
+  if (publishedDeals && publishedDeals.length > 0) return;
   if (deals.length > 0 && accountNames && accountCompanies && carrierNames) return;
+  if (await loadPublishedLists(false)) return;
   const loaded = await loadPublishedSnapshot(false);
   if (!loaded) throw new Error("The claims list could not be loaded.");
 }
@@ -603,19 +660,21 @@ export async function fetchMonthlyGoal(): Promise<MonthlyGoalProgress> {
   return monthlyGoalProgress(visibleDeals(), goal, now);
 }
 
+function listedDeals(): Deal[] {
+  if (publishedDeals && publishedDeals.length > 0 && deals.length === 0) return publishedDeals;
+  return visibleDeals().map((deal) => enrichDeal(deal, accountNames, accountCompanies, carrierNames));
+}
+
 export async function fetchDeals(params: ListDealsParams): Promise<Deal[]> {
   await prepare();
   await ensureDeals();
-  const enriched = visibleDeals().map((deal) => enrichDeal(deal, accountNames, accountCompanies, carrierNames));
-  return filterDeals(enriched, params);
+  return filterDeals(listedDeals(), params);
 }
 
 export async function fetchDeal(id: string): Promise<Deal | null> {
   await prepare();
   await ensureDeals();
-  const raw = visibleDeals().find((deal) => deal.id === id);
-  if (!raw) return null;
-  return enrichDeal(raw, accountNames, accountCompanies, carrierNames);
+  return listedDeals().find((deal) => deal.id === id) ?? null;
 }
 
 export async function refreshFromZoho(): Promise<{ message: string }> {
@@ -631,6 +690,8 @@ export async function refreshFromZoho(): Promise<{ message: string }> {
     accountCompanies = null;
     carrierNames = null;
     publishedLoadedAt = 0;
+    publishedDeals = null;
+    void loadPublishedLists(true);
     return { message: "Refresh started" };
   }
   const started = beginRefresh();

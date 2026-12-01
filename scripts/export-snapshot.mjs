@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { accountableNames, buildSummary, historyCursor, isTestDeal, resubmittedHistoryQuery, tallyClaimNumberHistory } from "../src/lib/claims-logic.ts";
+import { accountableNames, buildSummary, enrichDeal, historyCursor, isTestDeal, resubmittedHistoryQuery, tallyClaimNumberHistory } from "../src/lib/claims-logic.ts";
 
 const clientId = process.env.ZOHO_APP_ID || process.env.ZOHO_CLIENT_ID || "";
 const clientSecret = process.env.ZOHO_APP_KEY || process.env.ZOHO_CLIENT_SECRET || "";
@@ -15,7 +15,7 @@ const stages = ["Unsent", "Sent", "Acknowledged", "Approved", "Pending Close", "
 if (process.argv[2] === "--summary-only") {
   const snapshotFile = path.resolve(process.argv[3] || "site/app/snapshot.json");
   const saved = JSON.parse(await readFile(snapshotFile, "utf8"));
-  await writeClaimsBoard(saved.deals, saved.accountNames, saved.accountCompanies, saved.fetchedAt, snapshotFile);
+  await writeClaimsBoard(saved.deals, saved.accountNames, saved.accountCompanies, saved.carrierNames, saved.fetchedAt, snapshotFile);
   process.exit(0);
 }
 
@@ -254,16 +254,44 @@ function claimsBoard(deals, owners, companies, fetchedAt) {
   };
 }
 
-async function writeClaimsBoard(deals, owners, companies, fetchedAt, snapshotFile) {
+async function writeClaimsBoard(deals, owners, companies, carriers, fetchedAt, snapshotFile) {
   const board = claimsBoard(deals, owners, companies, fetchedAt);
   const summaryPath = path.join(path.dirname(snapshotFile), "summary.json");
   const body = JSON.stringify(board);
   await mkdir(path.dirname(summaryPath), { recursive: true });
   await writeFile(summaryPath, body);
   console.log(`summary bytes=${Buffer.byteLength(body)} accountables=${board.accountables.length} path=${summaryPath}`);
+
+  const ownerMap = new Map(owners);
+  const companyMap = new Map(companies);
+  const carrierMap = new Map(carriers);
+  const lists = [];
+  for (const deal of deals) {
+    if (isTestDeal(deal, ownerMap, companyMap)) continue;
+    const row = enrichDeal(deal, ownerMap, companyMap, carrierMap, fetchedAt);
+    lists.push([
+      row.id,
+      row.dealName,
+      row.claimStage,
+      row.claimTotalOpenAmountInUsd,
+      row.accountName,
+      row.parentClientName,
+      row.carrierName,
+      row.claimDate,
+      row.followUpDate,
+      row.createdTime,
+      row.agingBucket,
+      row.noOfResubmissions,
+      row.email,
+    ]);
+  }
+  const listsPath = path.join(path.dirname(snapshotFile), "lists.json");
+  const listsBody = JSON.stringify({ version: 1, fetchedAt, rows: lists });
+  await writeFile(listsPath, listsBody);
+  console.log(`lists bytes=${Buffer.byteLength(listsBody)} rows=${lists.length} path=${listsPath}`);
 }
 
 await mkdir(path.dirname(outputPath), { recursive: true });
 await writeFile(outputPath, JSON.stringify(snapshot));
 console.log(`wrote bytes=${Buffer.byteLength(JSON.stringify(snapshot))} path=${outputPath}`);
-await writeClaimsBoard(deals, accounts.owners, accounts.companies, snapshot.fetchedAt, outputPath);
+await writeClaimsBoard(deals, accounts.owners, accounts.companies, carriers, snapshot.fetchedAt, outputPath);

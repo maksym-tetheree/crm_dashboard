@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import { useLocation, useSearch } from 'wouter';
 import { useListDeals, getListDealsQueryKey, getGetDashboardSummaryQueryKey, useGetDashboardAccountables, useGetDashboardSummary } from '@/api/client';
 import type { ListDealsParams } from '@/api/client';
@@ -30,6 +30,9 @@ import { StatusBadge } from '@/components/status-badge';
 import { useToast } from '@/hooks/use-toast';
 import { Link } from 'wouter';
 import { exportClaimsToExcel } from '@/lib/export-xlsx';
+import { filterDeals } from '@/lib/claims-logic';
+
+const ALL_CLAIMS: ListDealsParams = {};
 
 export default function Contacts() {
   const [, setLocation] = useLocation();
@@ -81,39 +84,31 @@ export default function Contacts() {
 
   const hasFilters = !!(search || effectiveAccountable || effectiveStage || effectiveAging || effectiveResubmissions || effectiveAmount);
 
-  const params: ListDealsParams = useMemo(() => ({
-    search: search || undefined,
-    claimStage: effectiveStage as ListDealsParams['claimStage'],
-    aging: effectiveAging as ListDealsParams['aging'],
-    resubmissions: effectiveResubmissions,
-    amountBand: effectiveAmount,
-  }), [search, effectiveStage, effectiveAging, effectiveResubmissions, effectiveAmount]);
-
-  const { data: loadedDeals, isLoading } = useListDeals(params, {
+  const { data: loadedDeals, isLoading } = useListDeals(ALL_CLAIMS, {
     query: {
-      staleTime: 0,
-      enabled: hasFilters && canLoadDeals,
-      refetchInterval: canLoadDeals ? 5 * 60_000 : false,
+      staleTime: Infinity,
+      enabled: canLoadDeals,
     },
   });
 
-  // The summary and full claims caches finish together, but they have separate
-  // React Query entries. Refetch the claims list when the readiness signal flips.
-  useEffect(() => {
-    if (!canLoadDeals || !hasFilters) return;
-    void queryClient.invalidateQueries({ queryKey: getListDealsQueryKey(params) });
-  }, [cacheReady, canLoadDeals, hasFilters, params, queryClient]);
-
   const deals = useMemo(() => {
-    if (!loadedDeals || !effectiveAccountable) return loadedDeals;
-    return loadedDeals.filter((deal) => deal.accountName === effectiveAccountable);
-  }, [loadedDeals, effectiveAccountable]);
+    if (!loadedDeals) return loadedDeals;
+    return filterDeals(loadedDeals, {
+      search: search || undefined,
+      claimStage: effectiveStage as ListDealsParams['claimStage'],
+      aging: effectiveAging as ListDealsParams['aging'],
+      resubmissions: effectiveResubmissions,
+      amountBand: effectiveAmount,
+      accountable: effectiveAccountable,
+    });
+  }, [loadedDeals, search, effectiveStage, effectiveAging, effectiveResubmissions, effectiveAmount, effectiveAccountable]);
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
     try {
       await refreshFromZoho();
       await queryClient.invalidateQueries({ queryKey: getGetDashboardSummaryQueryKey() });
+      await queryClient.invalidateQueries({ queryKey: getListDealsQueryKey(ALL_CLAIMS) });
       toast({ title: 'Refresh started', description: 'Zoho data will update automatically when the sync completes.' });
     } catch (error) {
       toast({
