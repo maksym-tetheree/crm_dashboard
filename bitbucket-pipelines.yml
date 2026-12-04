@@ -1,0 +1,100 @@
+pipelines:
+  definitions:
+    services:
+      docker:
+        memory: 1560
+    steps:
+      - step: &test
+          name: Test
+          image: node:22
+          runs-on:
+            - self.hosted
+            - linux
+          caches:
+            - node
+          script:
+            - npm ci
+            - npm test
+      - step: &export-claims
+          name: Export open claims
+          image: node:22
+          runs-on:
+            - self.hosted
+            - linux
+          caches:
+            - node
+          script:
+            - npm ci
+            - test -n "$ZOHO_APP_ID"
+            - test -n "$ZOHO_APP_KEY"
+            - test -n "$ZOHO_APP_GRANT"
+            - node --experimental-strip-types scripts/export-snapshot.mjs site/app/snapshot.json
+          artifacts:
+            - site/app/summary.json
+            - site/app/lists.json
+      - step: &build-push-docker-image
+          name: Build and Push Docker Image to Container Registry
+          image:
+            name: docker:24.0.5-cli
+          runs-on:
+            - self.hosted
+            - linux
+          services:
+            - docker
+          script:
+            - echo "Branch - $BITBUCKET_BRANCH"
+            - echo "Docker Registry - $DOCKER_REGISTRY"
+            - docker login -u "$DOCKER_USER" -p "$DOCKER_PASSWORD" "$DOCKER_REGISTRY"
+            - export IMAGE_TAG="branch-${BITBUCKET_BRANCH}"
+            - echo "Deploying with Docker image tag - $IMAGE_TAG"
+            - DOCKER_BUILDKIT=0 docker build -t "condata.azurecr.io/crm-dashboard/crm-dashboard:${IMAGE_TAG}" .
+            - docker push "condata.azurecr.io/crm-dashboard/crm-dashboard:${IMAGE_TAG}"
+      - step: &deploy-to-aks
+          name: Deploy to AKS
+          image: mcr.microsoft.com/azure-cli:2.53.0
+          runs-on:
+            - self.hosted
+            - linux
+          script:
+            - NAMESPACE="$HELM_NAMESPACE_NAME"
+            - VALUES_FILE="./helm/crm-dashboard/$HELM_VALUES_FILE"
+            - RELEASE_NAME="$HELM_RELEASE_NAME"
+            - export IMAGE_TAG="branch-${BITBUCKET_BRANCH}"
+            - echo "Deploying with Docker image tag - $IMAGE_TAG"
+            - az login --service-principal -u "$AZURE_APP_ID" -p "$AZURE_APP_PASSWORD" --tenant "$AZURE_TENANT_ID"
+            - az aks get-credentials --resource-group "$AKS_RESOURCE_GROUP" --name "$AKS_CLUSTER_NAME"
+            - az aks install-cli
+            - curl https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+            - kubectl create namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+            - kubectl create secret docker-registry acr-secret --docker-server="$AZURE_ACR_NAME.azurecr.io" --docker-username="$DOCKER_USER" --docker-password="$DOCKER_PASSWORD" --namespace "$NAMESPACE" --dry-run=client -o yaml | kubectl apply -f -
+            - helm upgrade -i "$RELEASE_NAME" ./helm/crm-dashboard -n "$NAMESPACE" --create-namespace -f "$VALUES_FILE" --set image.tag="$IMAGE_TAG"
+  custom:
+    build-push-and-deploy-to-production:
+      - step: *export-claims
+      - step: *build-push-docker-image
+      - step:
+          <<: *deploy-to-aks
+          deployment: Production
+          trigger: manual
+
+  branches:
+    main:
+      - step: *export-claims
+      - step: *build-push-docker-image
+      - step:
+          <<: *deploy-to-aks
+          deployment: Production
+
+    develop:
+      - step: *export-claims
+      - step: *build-push-docker-image
+      - step:
+          <<: *deploy-to-aks
+          deployment: Development
+
+  pull-requests:
+    "**":
+      - step: *test
+
+  default:
+    import: shared-pipeline:main:sonarqube-scan

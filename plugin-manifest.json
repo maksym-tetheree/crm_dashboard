@@ -13,9 +13,8 @@
     "https://www.zohoapis.com.au",
     "https://www.zohoapis.jp",
     "https://www.zohoapis.ca",
-    "https://maksym-tetheree.github.io",
-    "https://api.github.com",
-    "https://ntfy.sh"
+    "https://crm-dashboard-dev.apps.condata.com",
+    "https://crm-dashboard.apps.condata.com"
   ],
   "cspDomains": {
     "connect-src": [
@@ -27,9 +26,8 @@
       "https://www.zohoapis.com.au",
       "https://www.zohoapis.jp",
       "https://www.zohoapis.ca",
-      "https://maksym-tetheree.github.io",
-      "https://api.github.com",
-      "https://ntfy.sh"
+      "https://crm-dashboard-dev.apps.condata.com",
+      "https://crm-dashboard.apps.condata.com"
     ],
     "script-src": [
       "https://live.zwidgets.com",

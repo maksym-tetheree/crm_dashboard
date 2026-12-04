@@ -8,6 +8,7 @@ import pkg from "./package.json";
 const root = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
+  // The widget is served at /app/widget.html, so asset URLs stay relative to that file.
   base: "./",
   plugins: [react(), tailwindcss()],
   define: {

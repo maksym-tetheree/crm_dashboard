@@ -1,0 +1,49 @@
+replicaCount: 1
+
+image:
+  repository: condata.azurecr.io/crm-dashboard/crm-dashboard
+  tag: "override-via-pipeline"
+  pullPolicy: Always
+  pullSecret: acr-secret
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+  annotations: {}
+
+ingress:
+  enabled: true
+  className: "nginx"
+  annotations:
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+  hosts:
+    - host: crm-dashboard.apps.condata.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: crm-dashboard-tls
+      hosts:
+        - crm-dashboard.apps.condata.com
+
+healthCheck:
+  enabled: true
+  path: /healthz
+  initialDelaySeconds: 5
+  periodSeconds: 10
+  timeoutSeconds: 3
+  failureThreshold: 3
+  successThreshold: 1
+
+resources:
+  limits:
+    cpu: 500m
+    memory: 512Mi
+  requests:
+    cpu: 100m
+    memory: 128Mi
+
+podSecurityContext: {}
+securityContext: {}

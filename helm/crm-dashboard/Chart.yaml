@@ -1,0 +1,6 @@
+apiVersion: v2
+name: crm-dashboard
+description: Freight Claims Dashboard widget
+type: application
+version: 0.1.0
+appVersion: "1.19.0"

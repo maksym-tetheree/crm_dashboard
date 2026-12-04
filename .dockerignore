@@ -1,0 +1,10 @@
+node_modules
+.git
+.github
+dist
+release
+.env
+site/app/snapshot.json
+*.zip
+_extract
+.cursor

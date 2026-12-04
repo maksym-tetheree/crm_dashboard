@@ -17,7 +17,7 @@ const { sanitizeZohoFrameHref, sdkServiceOrigin, describeParentMessage, acceptsP
   acceptsParentContext: (data: unknown) => boolean;
 };
 
-const page = "https://maksym-tetheree.github.io/crm_dashboard/app/widget.html";
+const page = "https://crm-dashboard-dev.apps.condata.com/app/widget.html";
 
 test("an unencoded serviceOrigin is kept when the SDK can already read it", () => {
   const href = `${page}?serviceOrigin=https://crm.zoho.com&frameorigin=https://crm.zoho.com&user_id=55406540000001110001`;
@@ -96,7 +96,10 @@ test("the widget source does not contain Zoho client secrets", () => {
       else if (/\.(html|js|css|ts|tsx|json|yml|md)$/.test(name) && !name.endsWith(".test.ts")) files.push(full);
     }
   };
-  for (const dir of ["src", "public", ".github"]) walk(path.join(root, dir));
+  for (const dir of ["src", "public", ".github"]) {
+    const full = path.join(root, dir);
+    if (statSync(full, { throwIfNoEntry: false })?.isDirectory()) walk(full);
+  }
   files.push(path.join(root, "index.html"), path.join(root, "plugin-manifest.json"));
   const forbidden = ["client_secret", "refresh_token", "ZOHO_CLIENT_SECRET", "ZOHO_REFRESH_TOKEN"];
   const hits: string[] = [];

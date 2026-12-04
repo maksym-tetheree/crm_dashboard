@@ -1,0 +1,13 @@
+image:
+  tag: "override-via-pipeline"
+
+ingress:
+  hosts:
+    - host: crm-dashboard.apps.condata.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: crm-dashboard-tls
+      hosts:
+        - crm-dashboard.apps.condata.com

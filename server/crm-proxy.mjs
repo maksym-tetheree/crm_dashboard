@@ -8,7 +8,8 @@ const accountsUrl = (process.env.ZOHO_ACCOUNTS_URL || "https://accounts.zoho.com
 const defaultApiUrl = (process.env.ZOHO_API_URL || "https://www.zohoapis.com").replace(/\/$/, "");
 const refreshBeforeExpiryMs = 2 * 60 * 1000;
 const allowedOrigins = new Set([
-  "https://maksym-tetheree.github.io",
+  "https://crm-dashboard-dev.apps.condata.com",
+  "https://crm-dashboard.apps.condata.com",
   "https://crm.zoho.com",
   "http://127.0.0.1:5173",
   "http://localhost:5173",
@@ -21,7 +22,7 @@ let accessExpiresAt = 0;
 let apiDomain = defaultApiUrl;
 
 function corsHeaders(origin) {
-  const allow = origin && allowedOrigins.has(origin) ? origin : "https://maksym-tetheree.github.io";
+  const allow = origin && allowedOrigins.has(origin) ? origin : "https://crm-dashboard-dev.apps.condata.com";
   return {
     "Access-Control-Allow-Origin": allow,
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
